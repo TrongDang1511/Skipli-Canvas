@@ -1,8 +1,10 @@
 import { FC, useState, useRef, useEffect, KeyboardEvent } from 'react';
 import { ChatMessage } from '../../../types/chat.types';
-import { chatService } from '../../../services/chat.service';
+import { chatService, ChatAssetsPayload } from '../../../services/chat.service';
 import { FormattedChatMessage } from '../../ui/FormattedChatMessage';
 import { cn } from '../../../utils/cn';
+import { useCredit } from '../../../hooks/useCredit';
+import { RestaurantAssetsModal, RestaurantAssetsValue } from './RestaurantAssetsModal';
 import {
   Sparkles,
   Send,
@@ -16,13 +18,17 @@ import {
   Loader2,
   ArrowRight,
   Globe,
+  Plus,
+  X,
+  Image as ImageIcon,
 } from 'lucide-react';
 
 interface ChatSidebarProps {
   messages: ChatMessage[];
   isStreaming: boolean;
   isLoadingSession?: boolean;
-  onSendPrompt: (prompt: string) => void;
+  sessionId?: string;
+  onSendPrompt: (prompt: string, assets?: ChatAssetsPayload) => void;
   onStopGeneration: () => void;
   sessionTitle?: string;
   onStartRollback?: (message: ChatMessage, index: number) => void;
@@ -36,6 +42,7 @@ export const ChatSidebar: FC<ChatSidebarProps> = ({
   messages,
   isStreaming,
   isLoadingSession = false,
+  sessionId,
   onSendPrompt,
   onStopGeneration,
   sessionTitle,
@@ -45,10 +52,39 @@ export const ChatSidebar: FC<ChatSidebarProps> = ({
   width,
   onSwitchToPreview,
 }) => {
+  const { credits, openOutOfCreditsModal } = useCredit();
   const [inputText, setInputText] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [isContextMenuOpen, setIsContextMenuOpen] = useState(false);
+  const [isAssetsModalOpen, setIsAssetsModalOpen] = useState(false);
+  const [attachedAssets, setAttachedAssets] = useState<RestaurantAssetsValue>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isStreaming) {
+      setIsContextMenuOpen(false);
+    }
+  }, [isStreaming]);
+
+  useEffect(() => {
+    if (!isContextMenuOpen) return;
+    const handleClickOutside = (e: globalThis.MouseEvent) => {
+      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
+        setIsContextMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setIsContextMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isContextMenuOpen]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -81,8 +117,27 @@ export const ChatSidebar: FC<ChatSidebarProps> = ({
 
   const handleSend = () => {
     if (!inputText.trim() || isStreaming) return;
-    onSendPrompt(inputText);
+    // Chặn prompt khi hết tiền (< 1.0 credit) -> Mở modal giải thích
+    if (credits < 1.0) {
+      openOutOfCreditsModal();
+      return;
+    }
+    const hasAssets = Boolean(attachedAssets.logoS3Key || attachedAssets.menuS3Key);
+    onSendPrompt(
+      inputText,
+      hasAssets
+        ? {
+            logoS3Key: attachedAssets.logoS3Key,
+            logoUrl: attachedAssets.logoUrl,
+            menuS3Key: attachedAssets.menuS3Key,
+            menuUrl: attachedAssets.menuUrl,
+            menuFileName: attachedAssets.menuFileName,
+          }
+        : undefined
+    );
     setInputText('');
+    setAttachedAssets({});
+    setIsContextMenuOpen(false);
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
@@ -179,7 +234,7 @@ export const ChatSidebar: FC<ChatSidebarProps> = ({
                       </div>
                     </div>
 
-                    {onRollbackMilestone && (
+                    {onRollbackMilestone && !isStreaming && (
                       <button
                         type="button"
                         onClick={() => onRollbackMilestone(msg, index)}
@@ -198,6 +253,46 @@ export const ChatSidebar: FC<ChatSidebarProps> = ({
               {isUser && (
                 <div className="group flex flex-col items-end">
                   <div className="max-w-[88%] bg-amber-500/10 dark:bg-[#1E3E62] text-slate-900 dark:text-white p-3 rounded-2xl rounded-tr-xs shadow-2xs border border-amber-500/30 dark:border-slate-700/60">
+                    {(msg.attachments?.logoUrl || msg.attachments?.menuUrl) && (
+                      <div className="flex flex-wrap gap-2 mb-2">
+                        {msg.attachments.logoUrl && (
+                          <a
+                            href={msg.attachments.logoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Open attached logo"
+                            className="group/att flex items-center gap-1.5 p-1.5 pr-2.5 rounded-xl bg-white/80 dark:bg-[#0B192C]/80 border border-emerald-200 dark:border-emerald-700/70 hover:border-amber-500 transition shadow-2xs"
+                          >
+                            <img
+                              src={msg.attachments.logoUrl}
+                              alt="Attached Logo"
+                              className="w-8 h-8 rounded-lg object-contain bg-white p-0.5 shrink-0"
+                            />
+                            <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              Logo
+                            </span>
+                          </a>
+                        )}
+                        {msg.attachments.menuUrl && (
+                          <a
+                            href={msg.attachments.menuUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Open attached menu photo"
+                            className="group/att flex items-center gap-1.5 p-1.5 pr-2.5 rounded-xl bg-white/80 dark:bg-[#0B192C]/80 border border-amber-200 dark:border-amber-700/70 hover:border-amber-500 transition shadow-2xs"
+                          >
+                            <img
+                              src={msg.attachments.menuUrl}
+                              alt="Attached Menu"
+                              className="w-8 h-8 rounded-lg object-cover bg-white shrink-0"
+                            />
+                            <span className="text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                              Menu
+                            </span>
+                          </a>
+                        )}
+                      </div>
+                    )}
                     <p className="leading-relaxed whitespace-pre-wrap select-text font-medium">{msg.text}</p>
                     <span className="text-[10px] text-amber-800/80 dark:text-stone-400 mt-1 block text-right">
                       {msg.time}
@@ -219,7 +314,7 @@ export const ChatSidebar: FC<ChatSidebarProps> = ({
                       )}
                     </button>
 
-                    {onStartRollback && (
+                    {onStartRollback && !isStreaming && (
                       <button
                         type="button"
                         onClick={() => onStartRollback(msg, index)}
@@ -293,18 +388,18 @@ export const ChatSidebar: FC<ChatSidebarProps> = ({
                   ? 'bg-[#0B192C] text-white border-amber-500/60 shadow-amber-500/20 animate-pulse'
                   : 'bg-[#1E3E62] hover:bg-[#28507e] text-white border-blue-400/40'
               )}
-              title="Chuyển sang xem giao diện web (Preview)"
+              title="Switch to website preview"
             >
               {isStreaming ? (
                 <>
                   <Sparkles className="w-3.5 h-3.5 text-[#D4AF37] animate-spin shrink-0" />
-                  <span>Đang tạo web (Xem)</span>
+                  <span>Generating Layout (View)</span>
                   <ArrowRight className="w-3 h-3 text-[#D4AF37] shrink-0" />
                 </>
               ) : (
                 <>
                   <Globe className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                  <span>Xem web (Preview)</span>
+                  <span>Preview Web</span>
                 </>
               )}
             </button>
@@ -323,7 +418,102 @@ export const ChatSidebar: FC<ChatSidebarProps> = ({
             className="w-full resize-none bg-transparent border-0 border-none outline-none focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0 text-base md:text-xs text-slate-900 dark:text-stone-100 placeholder:text-slate-400 dark:placeholder:text-stone-400 leading-relaxed max-h-40 font-sans"
           />
 
-          <div className="flex items-center justify-end pt-2 border-t border-slate-100 dark:border-slate-700/60 mt-1">
+          {(attachedAssets.logoUrl || attachedAssets.menuUrl) && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-2">
+              {attachedAssets.logoUrl && (
+                <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  <img
+                    src={attachedAssets.logoUrl}
+                    alt="Logo"
+                    className="w-4 h-4 rounded object-contain bg-white shrink-0"
+                  />
+                  <span>Logo attached</span>
+                  <button
+                    type="button"
+                    disabled={isStreaming}
+                    onClick={() =>
+                      setAttachedAssets((prev) => ({ ...prev, logoS3Key: undefined, logoUrl: undefined }))
+                    }
+                    className="hover:text-red-500 cursor-pointer disabled:opacity-50"
+                    title="Remove logo"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+              {attachedAssets.menuUrl && (
+                <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold text-amber-800 dark:text-amber-300 max-w-full">
+                  <img
+                    src={attachedAssets.menuUrl}
+                    alt="Menu"
+                    className="w-4 h-4 rounded object-cover bg-white shrink-0"
+                  />
+                  <span className="truncate max-w-[140px]">
+                    Menu: {attachedAssets.menuFileName || 'Photo attached'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isStreaming}
+                    onClick={() =>
+                      setAttachedAssets((prev) => ({
+                        ...prev,
+                        menuS3Key: undefined,
+                        menuUrl: undefined,
+                        menuFileName: undefined,
+                      }))
+                    }
+                    className="hover:text-red-500 cursor-pointer shrink-0 disabled:opacity-50"
+                    title="Remove menu photo"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-700/60 mt-1">
+            <div ref={contextMenuRef} className="relative flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => setIsContextMenuOpen((prev) => !prev)}
+                title="Add Context"
+                className={cn(
+                  'w-7 h-7 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-stone-200 border border-slate-200 dark:border-slate-700 transition shrink-0',
+                  isStreaming
+                    ? 'opacity-50 cursor-not-allowed'
+                    : 'hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer'
+                )}
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+
+              {isContextMenuOpen && (
+                <div className="absolute bottom-full left-0 mb-2 w-60 rounded-xl bg-white dark:bg-[#0F2138] border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-50">
+                  <div className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Add Context
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsContextMenuOpen(false);
+                      setIsAssetsModalOpen(true);
+                    }}
+                    className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition cursor-pointer"
+                  >
+                    <ImageIcon className="w-4 h-4 text-amber-500 shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold text-slate-800 dark:text-white">Logo & Menu</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Upload logo & menu photo
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+
             <div className="flex items-center gap-2">
               {isStreaming ? (
                 <button
@@ -360,6 +550,14 @@ export const ChatSidebar: FC<ChatSidebarProps> = ({
           <kbd className="px-1 py-0.5 bg-white dark:bg-slate-800 rounded text-[9px] font-mono text-slate-600 dark:text-stone-400 border border-slate-200 dark:border-slate-700">Shift + Enter</kbd> for new line
         </div>
       </div>
+
+      <RestaurantAssetsModal
+        isOpen={isAssetsModalOpen}
+        sessionId={sessionId}
+        initialValue={attachedAssets}
+        onClose={() => setIsAssetsModalOpen(false)}
+        onApply={setAttachedAssets}
+      />
     </aside>
   );
 };

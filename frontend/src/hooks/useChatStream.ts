@@ -1,10 +1,10 @@
 import { useState, useRef, useCallback } from 'react';
 import { ChatMessage } from '../types/chat.types';
 import { SessionMessage } from '../types/session.types';
-import { chatService } from '../services/chat.service';
+import { chatService, ChatAssetsPayload } from '../services/chat.service';
 
 interface UseChatStreamOptions {
-  onTurnComplete?: (sessionId?: string, newHtml?: string) => void;
+  onTurnComplete?: (sessionId?: string, newHtml?: string, creditsRemaining?: number) => void;
 }
 
 export function useChatStream(options?: UseChatStreamOptions) {
@@ -41,7 +41,9 @@ export function useChatStream(options?: UseChatStreamOptions) {
         text: m.text,
         time: timeStr,
         version: m.version || (m.sender === 'ai' ? lastSeenVersion : undefined),
+        eventType: m.eventType,
         extractedHtml: m.extractedHtml,
+        attachments: m.attachments,
         isLoading: false,
       };
     });
@@ -51,7 +53,7 @@ export function useChatStream(options?: UseChatStreamOptions) {
   }, []);
 
   const sendPrompt = useCallback(
-    async (promptText: string, targetSessionId?: string) => {
+    async (promptText: string, targetSessionId?: string, assets?: ChatAssetsPayload) => {
       if (!promptText.trim() || isStreaming) return;
 
       setError(null);
@@ -61,11 +63,22 @@ export function useChatStream(options?: UseChatStreamOptions) {
       const aiMsgId = `ai-${Date.now()}`;
       const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+      const userAttachments =
+        assets?.logoUrl || assets?.menuUrl || assets?.menuImageBase64
+          ? {
+              ...(assets.logoUrl ? { logoUrl: assets.logoUrl } : {}),
+              ...(assets.menuUrl || assets.menuImageBase64
+                ? { menuUrl: assets.menuUrl || assets.menuImageBase64 }
+                : {}),
+            }
+          : undefined;
+
       const userMsg: ChatMessage = {
         id: userMsgId,
         sender: 'user',
         text: promptText,
         time: timestamp,
+        ...(userAttachments ? { attachments: userAttachments } : {}),
       };
 
       // Lấy phiên bản hiện tại từ tin nhắn gần nhất có version hoặc mặc định 'v1.1'
@@ -91,7 +104,9 @@ export function useChatStream(options?: UseChatStreamOptions) {
         const result = await chatService.sendChat(
           promptText,
           targetSessionId,
-          controller.signal
+          controller.signal,
+          false,
+          assets
         );
 
         setIsStreaming(false);
@@ -134,7 +149,11 @@ export function useChatStream(options?: UseChatStreamOptions) {
         );
 
         if (options?.onTurnComplete) {
-          options.onTurnComplete(result.sessionId || targetSessionId, minioHtml);
+          options.onTurnComplete(
+            result.sessionId || targetSessionId,
+            minioHtml,
+            result.creditsRemaining
+          );
         }
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') {
@@ -146,6 +165,13 @@ export function useChatStream(options?: UseChatStreamOptions) {
 
         let friendlyError = errMsg;
         if (
+          errMsg.includes('402') ||
+          errMsg.includes('INSUFFICIENT_CREDITS') ||
+          errMsg.includes('Insufficient credits')
+        ) {
+          friendlyError =
+            '⚡ You have run out of AI credits. Please top up credits using the button in the header to continue creating websites!';
+        } else if (
           errMsg.includes('429') ||
           errMsg.includes('rate-limit') ||
           errMsg.includes('rate-limited') ||
@@ -222,6 +248,14 @@ export function useChatStream(options?: UseChatStreamOptions) {
     []
   );
 
+  const discardLocalTurn = useCallback((cutoffMessageId: string) => {
+    setMessages((prev) => {
+      const targetIndex = prev.findIndex((m) => m.id === cutoffMessageId);
+      if (targetIndex === -1) return prev;
+      return prev.slice(0, targetIndex);
+    });
+  }, []);
+
   return {
     messages,
     hasStartedChat,
@@ -235,6 +269,7 @@ export function useChatStream(options?: UseChatStreamOptions) {
     loadSession,
     updateExtractedHtml: setExtractedHtml,
     applyRollback,
+    discardLocalTurn,
   };
 }
 

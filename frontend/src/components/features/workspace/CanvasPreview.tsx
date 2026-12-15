@@ -38,7 +38,7 @@ function prepareSafePreviewHtml(rawHtml: string): string {
     }
     var t = document.createElement('div');
     t.style.cssText = 'background:#0B192C;color:#FAF9F6;border:1px solid rgba(212,175,55,0.7);padding:8px 14px;border-radius:10px;font-size:12px;font-weight:600;box-shadow:0 10px 25px rgba(0,0,0,0.3);opacity:0;transform:translateY(8px);transition:all 0.25s cubic-bezier(0.16,1,0.3,1);display:flex;align-items:center;gap:6px;';
-    t.innerHTML = '<span style="color:#D4AF37;font-weight:700;">✨ [Bản Xem Thử]</span> ' + message;
+    t.innerHTML = '<span style="color:#D4AF37;font-weight:700;">✨ [Preview Mode]</span> ' + message;
     c.appendChild(t);
     setTimeout(function() { t.style.opacity = '1'; t.style.transform = 'translateY(0)'; }, 10);
     setTimeout(function() {
@@ -139,6 +139,21 @@ interface CanvasPreviewProps {
   isStreaming: boolean;
   isLoadingSession?: boolean;
   onSwitchToChat?: () => void;
+  publishedUrl?: string;
+  publishedVersion?: string;
+  currentVersion?: string;
+  lastPublishedAt?: string;
+  isDeploying?: boolean;
+  onDeploy?: (isDirty: boolean) => void;
+  sessionTitle?: string;
+  freeSiteUrl?: string;
+  freeSiteSlug?: string;
+  freeSiteVersion?: string;
+  lastFreePublishedAt?: string;
+  isPublishingFree?: boolean;
+  freeConflictError?: { message: string; suggestions: string[] } | null;
+  onClearFreeConflict?: () => void;
+  onPublishFree?: (slug: string, isDirty: boolean) => void;
 }
 
 export const CanvasPreview: FC<CanvasPreviewProps> = ({
@@ -154,6 +169,21 @@ export const CanvasPreview: FC<CanvasPreviewProps> = ({
   isStreaming,
   isLoadingSession = false,
   onSwitchToChat,
+  publishedUrl,
+  publishedVersion,
+  currentVersion,
+  lastPublishedAt,
+  isDeploying,
+  onDeploy,
+  sessionTitle,
+  freeSiteUrl,
+  freeSiteSlug,
+  freeSiteVersion,
+  lastFreePublishedAt,
+  isPublishingFree,
+  freeConflictError,
+  onClearFreeConflict,
+  onPublishFree,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [hasStorageError, setHasStorageError] = useState<boolean>(false);
@@ -332,6 +362,21 @@ export const CanvasPreview: FC<CanvasPreviewProps> = ({
         hasStorageError={hasStorageError}
         presignedUrl={presignedUrl}
         isStreaming={isStreaming}
+        publishedUrl={publishedUrl}
+        publishedVersion={publishedVersion}
+        currentVersion={currentVersion}
+        lastPublishedAt={lastPublishedAt}
+        isDeploying={isDeploying}
+        onDeploy={onDeploy ? () => onDeploy(isDirty) : undefined}
+        sessionTitle={sessionTitle}
+        freeSiteUrl={freeSiteUrl}
+        freeSiteSlug={freeSiteSlug}
+        freeSiteVersion={freeSiteVersion}
+        lastFreePublishedAt={lastFreePublishedAt}
+        isPublishingFree={isPublishingFree}
+        freeConflictError={freeConflictError}
+        onClearFreeConflict={onClearFreeConflict}
+        onPublishFree={onPublishFree ? (slug) => onPublishFree(slug, isDirty) : undefined}
       />
 
       <div className="flex-1 flex overflow-hidden gap-2">
@@ -427,7 +472,7 @@ export const CanvasPreview: FC<CanvasPreviewProps> = ({
         </div>
 
         {/* Floating Text Toolbar phong cách Word-Like khi bôi đen chữ */}
-        {editorMode === 'visual_edit' && (
+        {editorMode === 'visual_edit' && !isStreaming && (
           <FloatingTextToolbar
             position={selectionPos}
             onFormat={applyFormat}
@@ -435,7 +480,7 @@ export const CanvasPreview: FC<CanvasPreviewProps> = ({
         )}
 
         {/* Cụm điều khiển mini [◀] [⠿] [▶] nổi trên Card con trong Grid/Flex */}
-        {editorMode === 'visual_edit' && (
+        {editorMode === 'visual_edit' && !isStreaming && (
           <CardReorderControls
             cardInfo={cardSiblingInfo}
             onMovePrev={() => moveCardSibling('prev')}
@@ -444,7 +489,7 @@ export const CanvasPreview: FC<CanvasPreviewProps> = ({
         )}
 
         {/* Nút bấm nổi [📷 Đổi ảnh] tại góc trên của ảnh mục tiêu */}
-        {editorMode === 'visual_edit' && imageTarget && (
+        {editorMode === 'visual_edit' && !isStreaming && imageTarget && (
           <button
             type="button"
             style={{
@@ -452,11 +497,11 @@ export const CanvasPreview: FC<CanvasPreviewProps> = ({
               left: `${imageTarget.rect.left}px`,
             }}
             onClick={openImageModal}
-            title="Nhấp để thay đổi hình ảnh này"
+            title="Click to replace this image"
             className="fixed z-40 flex items-center gap-1.5 px-2.5 py-1 bg-[#0B192C] text-[#D4AF37] dark:bg-[#1E3E62] dark:text-white border border-[#D4AF37]/70 rounded-lg shadow-xl text-[11px] font-bold hover:scale-105 active:scale-95 transition-all cursor-pointer animate-fadeIn backdrop-blur-xs"
           >
             <Camera className="w-3.5 h-3.5 stroke-[2] text-[#D4AF37]" />
-            <span>Đổi ảnh</span>
+            <span>Change Image</span>
           </button>
         )}
 
@@ -487,10 +532,10 @@ export const CanvasPreview: FC<CanvasPreviewProps> = ({
           type="button"
           onClick={onSwitchToChat}
           className="lg:hidden fixed bottom-5 right-5 z-40 flex items-center gap-2 px-4 py-2.5 bg-[#1E3E62] hover:bg-[#28507e] text-white rounded-full shadow-2xl border border-blue-400/40 text-xs font-bold active:scale-95 transition-all cursor-pointer touch-manipulation backdrop-blur-md"
-          title="Quay lại khung chat với AI"
+          title="Return to AI chat panel"
         >
           <MessageSquare className="w-4 h-4 text-[#D4AF37]" />
-          <span>Sửa web (Chat)</span>
+          <span>Edit Web (Chat)</span>
         </button>
       )}
     </div>

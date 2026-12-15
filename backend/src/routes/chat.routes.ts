@@ -20,5 +20,12 @@ router.post(
   chatController.sendChat
 );
 
+/**
+ * @route   POST /api/chat/stop
+ * @desc    Dừng tiến trình và hoàn trả vé hold PENDING (nếu có)
+ * @access  Private
+ */
+router.post('/stop', authenticate, chatController.stopChat);
+
 export default router;
 

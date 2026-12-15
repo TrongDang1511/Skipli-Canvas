@@ -1,5 +1,10 @@
 export type Sender = 'user' | 'ai' | 'system';
 
+export interface ChatMessageAttachments {
+  logoUrl?: string;
+  menuUrl?: string;
+}
+
 export interface ChatMessage {
   id: string;
   sender: Sender;
@@ -9,6 +14,7 @@ export interface ChatMessage {
   s3VersionId?: string;
   eventType?: 'manual_edit' | 'prompt_rollback';
   extractedHtml?: string;
+  attachments?: ChatMessageAttachments;
   isLoading?: boolean;
 }
 
@@ -26,6 +32,7 @@ export interface ChatApiResponse {
     s3Key?: string;
     userMessageId?: string;
     aiMessageId?: string;
+    creditsRemaining?: number;
   };
 }
 

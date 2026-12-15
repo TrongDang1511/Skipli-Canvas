@@ -23,6 +23,21 @@ export interface GroupedSessionStorageItem {
   files: StorageFileVersionItem[];
 }
 
+export const ALLOWED_PUBLIC_IMAGE_FOLDERS = ['logos', 'menus', 'avatars', 'gallery', 'assets'] as const;
+
+export const uploadPublicImageSchema = z.object({
+  imageBase64: z
+    .string({ message: 'imageBase64 is required' })
+    .regex(
+      /^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,/i,
+      'Invalid image format. Supported: PNG, JPG, WEBP, SVG'
+    ),
+  folder: z.enum(ALLOWED_PUBLIC_IMAGE_FOLDERS).default('logos'),
+  sessionId: z.string().trim().min(1).optional(),
+});
+
+export type UploadPublicImageDto = z.infer<typeof uploadPublicImageSchema>;
+
 export const groupedStorageResponseSchema = z.object({
   success: z.boolean(),
   data: z.array(

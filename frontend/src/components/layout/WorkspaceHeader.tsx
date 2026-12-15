@@ -1,9 +1,11 @@
 import { FC, useState, MouseEvent } from 'react';
-import { ArrowLeft, Pencil, Check, X, Plus, LogOut, MessageSquare, Globe } from 'lucide-react';
+import { ArrowLeft, Pencil, Check, X, Plus, LogOut, MessageSquare, Globe, History } from 'lucide-react';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { useAuth } from '../../hooks/useAuth';
+import { useCredit } from '../../hooks/useCredit';
 import { cn } from '../../utils/cn';
 import { ProfileSettingsModal } from '../features/auth/ProfileSettingsModal';
+import { CreditBadge } from '../features/payment/CreditBadge';
 
 interface WorkspaceHeaderProps {
   sessionTitle?: string;
@@ -27,6 +29,7 @@ export const WorkspaceHeader: FC<WorkspaceHeaderProps> = ({
   isStreaming = false,
 }) => {
   const { user, logout } = useAuth();
+  const { openHistoryModal } = useCredit();
   const [isEditing, setIsEditing] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [titleInput, setTitleInput] = useState(sessionTitle);
@@ -189,8 +192,20 @@ export const WorkspaceHeader: FC<WorkspaceHeaderProps> = ({
         </div>
       )}
 
-      {/* Khối bên phải: Tạo web mới + ThemeToggle + User + Logout */}
+      {/* Khối bên phải: Số dư Credit + Lịch sử + Tạo web mới + ThemeToggle + User + Logout */}
       <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        <CreditBadge />
+
+        <button
+          type="button"
+          onClick={openHistoryModal}
+          className="flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 text-xs font-semibold text-slate-600 dark:text-stone-300 hover:text-amber-600 dark:hover:text-[#D4AF37] hover:bg-slate-100 dark:hover:bg-slate-800/80 rounded-xl transition border border-slate-200/90 dark:border-slate-800 shadow-2xs cursor-pointer select-none"
+          title="View Credit Transaction History"
+        >
+          <History className="w-3.5 h-3.5 stroke-[1.75]" />
+          <span className="hidden lg:inline">History</span>
+        </button>
+
         <button
           type="button"
           onClick={onNewProject}

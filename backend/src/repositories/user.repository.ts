@@ -3,69 +3,47 @@ import { User } from '../models/user.model';
 
 export class UserRepository {
   private collectionName = 'users';
-  private memoryUsers: Map<string, User> = new Map();
+
+  private getDb() {
+    if (!isFirebaseInitialized || !db) {
+      throw new Error('Database is unavailable: Firebase Firestore is not initialized');
+    }
+    return db;
+  }
+
+  getDocRef(id: string) {
+    return this.getDb().collection(this.collectionName).doc(id);
+  }
 
   async findByEmail(email: string): Promise<User | null> {
     const normalizedEmail = email.toLowerCase().trim();
+    const snapshot = await this.getDb()
+      .collection(this.collectionName)
+      .where('email', '==', normalizedEmail)
+      .limit(1)
+      .get();
 
-    if (isFirebaseInitialized && db) {
-      const snapshot = await db
-        .collection(this.collectionName)
-        .where('email', '==', normalizedEmail)
-        .limit(1)
-        .get();
-
-      if (snapshot.empty) return null;
-      const doc = snapshot.docs[0];
-      return doc.data() as User;
-    }
-
-    // In-memory fallback
-    for (const user of this.memoryUsers.values()) {
-      if (user.email.toLowerCase() === normalizedEmail) {
-        return user;
-      }
-    }
-    return null;
+    if (snapshot.empty) return null;
+    return snapshot.docs[0].data() as User;
   }
 
   async findById(id: string): Promise<User | null> {
-    if (isFirebaseInitialized && db) {
-      const doc = await db.collection(this.collectionName).doc(id).get();
-      if (!doc.exists) return null;
-      return doc.data() as User;
-    }
-
-    return this.memoryUsers.get(id) || null;
+    const doc = await this.getDb().collection(this.collectionName).doc(id).get();
+    if (!doc.exists) return null;
+    return doc.data() as User;
   }
 
   async create(user: User): Promise<User> {
-    if (isFirebaseInitialized && db) {
-      await db.collection(this.collectionName).doc(user.id).set(user);
-    } else {
-      this.memoryUsers.set(user.id, user);
-    }
+    await this.getDb().collection(this.collectionName).doc(user.id).set(user);
     return user;
   }
 
   async updateRefreshToken(userId: string, refreshTokenHash: string | null): Promise<void> {
     const now = new Date().toISOString();
-
-    if (isFirebaseInitialized && db) {
-      await db.collection(this.collectionName).doc(userId).update({
-        refreshTokenHash,
-        updatedAt: now
-      });
-    } else {
-      const existing = this.memoryUsers.get(userId);
-      if (existing) {
-        this.memoryUsers.set(userId, {
-          ...existing,
-          refreshTokenHash,
-          updatedAt: now
-        });
-      }
-    }
+    await this.getDb().collection(this.collectionName).doc(userId).update({
+      refreshTokenHash,
+      updatedAt: now,
+    });
   }
 
   async savePasswordResetToken(
@@ -74,45 +52,22 @@ export class UserRepository {
     expiresAt: string | null
   ): Promise<void> {
     const now = new Date().toISOString();
-
-    if (isFirebaseInitialized && db) {
-      await db.collection(this.collectionName).doc(userId).update({
-        resetPasswordTokenHash: tokenHash,
-        resetPasswordExpiresAt: expiresAt,
-        updatedAt: now
-      });
-    } else {
-      const existing = this.memoryUsers.get(userId);
-      if (existing) {
-        this.memoryUsers.set(userId, {
-          ...existing,
-          resetPasswordTokenHash: tokenHash,
-          resetPasswordExpiresAt: expiresAt,
-          updatedAt: now
-        });
-      }
-    }
+    await this.getDb().collection(this.collectionName).doc(userId).update({
+      resetPasswordTokenHash: tokenHash,
+      resetPasswordExpiresAt: expiresAt,
+      updatedAt: now,
+    });
   }
 
   async findByResetTokenHash(tokenHash: string): Promise<User | null> {
-    if (isFirebaseInitialized && db) {
-      const snapshot = await db
-        .collection(this.collectionName)
-        .where('resetPasswordTokenHash', '==', tokenHash)
-        .limit(1)
-        .get();
+    const snapshot = await this.getDb()
+      .collection(this.collectionName)
+      .where('resetPasswordTokenHash', '==', tokenHash)
+      .limit(1)
+      .get();
 
-      if (snapshot.empty) return null;
-      const doc = snapshot.docs[0];
-      return doc.data() as User;
-    }
-
-    for (const user of this.memoryUsers.values()) {
-      if (user.resetPasswordTokenHash === tokenHash) {
-        return user;
-      }
-    }
-    return null;
+    if (snapshot.empty) return null;
+    return snapshot.docs[0].data() as User;
   }
 
   async savePasswordChangeOtp(
@@ -121,24 +76,11 @@ export class UserRepository {
     expiresAt: string | null
   ): Promise<void> {
     const now = new Date().toISOString();
-
-    if (isFirebaseInitialized && db) {
-      await db.collection(this.collectionName).doc(userId).update({
-        passwordChangeOtpHash: otpHash,
-        passwordChangeOtpExpiresAt: expiresAt,
-        updatedAt: now
-      });
-    } else {
-      const existing = this.memoryUsers.get(userId);
-      if (existing) {
-        this.memoryUsers.set(userId, {
-          ...existing,
-          passwordChangeOtpHash: otpHash,
-          passwordChangeOtpExpiresAt: expiresAt,
-          updatedAt: now
-        });
-      }
-    }
+    await this.getDb().collection(this.collectionName).doc(userId).update({
+      passwordChangeOtpHash: otpHash,
+      passwordChangeOtpExpiresAt: expiresAt,
+      updatedAt: now,
+    });
   }
 
   async saveLoginOtp(
@@ -147,68 +89,49 @@ export class UserRepository {
     expiresAt: string | null
   ): Promise<void> {
     const now = new Date().toISOString();
-
-    if (isFirebaseInitialized && db) {
-      await db.collection(this.collectionName).doc(userId).update({
-        loginOtpHash: otpHash,
-        loginOtpExpiresAt: expiresAt,
-        updatedAt: now
-      });
-    } else {
-      const existing = this.memoryUsers.get(userId);
-      if (existing) {
-        this.memoryUsers.set(userId, {
-          ...existing,
-          loginOtpHash: otpHash,
-          loginOtpExpiresAt: expiresAt,
-          updatedAt: now
-        });
-      }
-    }
+    await this.getDb().collection(this.collectionName).doc(userId).update({
+      loginOtpHash: otpHash,
+      loginOtpExpiresAt: expiresAt,
+      updatedAt: now,
+    });
   }
 
   async clearLoginOtp(userId: string): Promise<void> {
     const now = new Date().toISOString();
+    await this.getDb().collection(this.collectionName).doc(userId).update({
+      loginOtpHash: null,
+      loginOtpExpiresAt: null,
+      updatedAt: now,
+    });
+  }
 
-    if (isFirebaseInitialized && db) {
-      await db.collection(this.collectionName).doc(userId).update({
-        loginOtpHash: null,
-        loginOtpExpiresAt: null,
-        updatedAt: now
-      });
-    } else {
-      const existing = this.memoryUsers.get(userId);
-      if (existing) {
-        this.memoryUsers.set(userId, {
-          ...existing,
-          loginOtpHash: null,
-          loginOtpExpiresAt: null,
-          updatedAt: now
-        });
-      }
-    }
+  async updateLeadStatus(
+    userId: string,
+    hasSubmittedLead: boolean,
+    phone?: string | null,
+    phoneVerified?: boolean
+  ): Promise<void> {
+    const now = new Date().toISOString();
+    const updateData: Partial<User> = {
+      hasSubmittedLead,
+      updatedAt: now,
+    };
+    if (phone !== undefined) updateData.phone = phone;
+    if (phoneVerified !== undefined) updateData.phoneVerified = phoneVerified;
+    await this.getDb().collection(this.collectionName).doc(userId).update(updateData);
   }
 
   async update(id: string, updates: Partial<User>): Promise<User | null> {
     const now = new Date().toISOString();
     const updateData = { ...updates, updatedAt: now };
 
-    if (isFirebaseInitialized && db) {
-      const docRef = db.collection(this.collectionName).doc(id);
-      const doc = await docRef.get();
-      if (!doc.exists) return null;
+    const docRef = this.getDb().collection(this.collectionName).doc(id);
+    const doc = await docRef.get();
+    if (!doc.exists) return null;
 
-      await docRef.update(updateData);
-      const updatedDoc = await docRef.get();
-      return updatedDoc.data() as User;
-    }
-
-    const existing = this.memoryUsers.get(id);
-    if (!existing) return null;
-
-    const updated = { ...existing, ...updateData };
-    this.memoryUsers.set(id, updated);
-    return updated;
+    await docRef.update(updateData);
+    const updatedDoc = await docRef.get();
+    return updatedDoc.data() as User;
   }
 }
 

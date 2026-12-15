@@ -22,8 +22,13 @@ export const rollbackMilestoneSchema = z.object({
   milestoneMessageId: z.string().min(1, 'milestoneMessageId không được để trống'),
 });
 
+export const publishFreeSiteSchema = z.object({
+  slug: z.string().trim().max(80, 'Tên đường dẫn tối đa 80 ký tự').optional(),
+});
+
 export type CreateSessionDto = z.infer<typeof createSessionSchema>;
 export type UpdateSessionDto = z.infer<typeof updateSessionSchema>;
 export type OverwriteCanvasDto = z.infer<typeof overwriteCanvasSchema>;
 export type RollbackUserTurnDto = z.infer<typeof rollbackUserTurnSchema>;
 export type RollbackMilestoneDto = z.infer<typeof rollbackMilestoneSchema>;
+export type PublishFreeSiteDto = z.infer<typeof publishFreeSiteSchema>;

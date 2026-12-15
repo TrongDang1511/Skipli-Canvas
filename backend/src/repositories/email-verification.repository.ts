@@ -9,7 +9,13 @@ export interface EmailVerificationRecord {
 
 export class EmailVerificationRepository {
   private collectionName = 'email_verifications';
-  private memoryVerifications: Map<string, EmailVerificationRecord> = new Map();
+
+  private getDb() {
+    if (!isFirebaseInitialized || !db) {
+      throw new Error('Database is unavailable: Firebase Firestore is not initialized');
+    }
+    return db;
+  }
 
   async saveOtp(email: string, otpHash: string, expiresAt: string): Promise<void> {
     const normalizedEmail = email.toLowerCase().trim();
@@ -21,33 +27,19 @@ export class EmailVerificationRepository {
       createdAt: now,
     };
 
-    if (isFirebaseInitialized && db) {
-      await db.collection(this.collectionName).doc(normalizedEmail).set(record);
-    } else {
-      this.memoryVerifications.set(normalizedEmail, record);
-    }
+    await this.getDb().collection(this.collectionName).doc(normalizedEmail).set(record);
   }
 
   async findByEmail(email: string): Promise<EmailVerificationRecord | null> {
     const normalizedEmail = email.toLowerCase().trim();
-
-    if (isFirebaseInitialized && db) {
-      const doc = await db.collection(this.collectionName).doc(normalizedEmail).get();
-      if (!doc.exists) return null;
-      return doc.data() as EmailVerificationRecord;
-    }
-
-    return this.memoryVerifications.get(normalizedEmail) || null;
+    const doc = await this.getDb().collection(this.collectionName).doc(normalizedEmail).get();
+    if (!doc.exists) return null;
+    return doc.data() as EmailVerificationRecord;
   }
 
   async deleteByEmail(email: string): Promise<void> {
     const normalizedEmail = email.toLowerCase().trim();
-
-    if (isFirebaseInitialized && db) {
-      await db.collection(this.collectionName).doc(normalizedEmail).delete();
-    } else {
-      this.memoryVerifications.delete(normalizedEmail);
-    }
+    await this.getDb().collection(this.collectionName).doc(normalizedEmail).delete();
   }
 }
 

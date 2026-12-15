@@ -2,9 +2,13 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt, { Secret, SignOptions } from 'jsonwebtoken';
 import { env } from '../config/env.config';
+import { db, isFirebaseInitialized } from '../config/firebase.config';
+import { DEFAULT_INITIAL_CREDITS } from '../config/pricing.config';
 import { userRepository } from '../repositories/user.repository';
+import { creditLedgerRepository } from '../repositories/credit-ledger.repository';
 import { emailVerificationRepository } from '../repositories/email-verification.repository';
 import { User } from '../models/user.model';
+import { CreditTransaction } from '../models/credit-transaction.model';
 import { AuthUserPayload, TokenPair } from '../types/auth.types';
 import {
   RequestRegisterOtpDTO,
@@ -62,11 +66,13 @@ export class AuthService {
     console.log(`Expires in: 10 minutes`);
     console.log('======================================================\n');
 
-    try {
-      await emailService.sendEmailVerificationOtp(email, email.split('@')[0], otpCode, 10);
-    } catch (err) {
-      console.warn('[AuthService Warning] Failed to dispatch registration OTP email via SMTP, dev code logged above.');
-    }
+    setImmediate(() => {
+      emailService
+        .sendEmailVerificationOtp(email, email.split('@')[0], otpCode, 10)
+        .catch((err) => {
+          console.warn('[AuthService Warning] Failed to dispatch registration OTP email via SMTP, dev code logged above:', err);
+        });
+    });
 
     return {
       message: 'Verification code sent to your email.',
@@ -109,10 +115,34 @@ export class AuthService {
         displayName: email.split('@')[0],
         passwordHash: null,
         isEmailVerified: true,
+        credits: DEFAULT_INITIAL_CREDITS,
+        hasNotifiedOutOfCredits: false,
         createdAt: now,
         updatedAt: now
       };
-      await userRepository.create(newUser);
+      if (!isFirebaseInitialized || !db) {
+        throw createHttpError('Database is unavailable: Firebase Firestore is not initialized', 503);
+      }
+
+      const initialTxId = `ctx_init_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      const initialTx: CreditTransaction = {
+        id: initialTxId,
+        userId: id,
+        type: 'INITIAL_GRANT',
+        amount: DEFAULT_INITIAL_CREDITS,
+        balanceBefore: 0,
+        balanceAfter: DEFAULT_INITIAL_CREDITS,
+        status: 'COMPLETED',
+        metadata: {
+          adminReason: 'Initial trial credit grant upon registration'
+        },
+        createdAt: now
+      };
+
+      const batch = db.batch();
+      batch.set(userRepository.getDocRef(id), newUser);
+      batch.set(creditLedgerRepository.getDocRef(initialTxId), initialTx);
+      await batch.commit();
       user = newUser;
     } else {
       await userRepository.update(user.id, { isEmailVerified: true });
@@ -189,11 +219,11 @@ export class AuthService {
     console.log(`Expires in: 5 minutes`);
     console.log('======================================================\n');
 
-    try {
-      await emailService.sendLoginOtpEmail(user.email, user.displayName, otpCode, 5);
-    } catch (err) {
-      console.warn('[AuthService Warning] Failed to dispatch login OTP email via SMTP, dev code logged above.');
-    }
+    setImmediate(() => {
+      emailService.sendLoginOtpEmail(user.email, user.displayName, otpCode, 5).catch((err) => {
+        console.warn('[AuthService Warning] Failed to dispatch login OTP email via SMTP, dev code logged above:', err);
+      });
+    });
 
     return {
       requiresLoginOtp: true,
@@ -263,11 +293,11 @@ export class AuthService {
     console.log(`Expires in: 5 minutes`);
     console.log('======================================================\n');
 
-    try {
-      await emailService.sendLoginOtpEmail(user.email, user.displayName, otpCode, 5);
-    } catch (err) {
-      console.warn('[AuthService Warning] Failed to dispatch login OTP email via SMTP, dev code logged above.');
-    }
+    setImmediate(() => {
+      emailService.sendLoginOtpEmail(user.email, user.displayName, otpCode, 5).catch((err) => {
+        console.warn('[AuthService Warning] Failed to dispatch login OTP email via SMTP, dev code logged above:', err);
+      });
+    });
   }
 
   async refreshTokens(refreshTokenStr: string): Promise<TokenPair> {
@@ -318,11 +348,11 @@ export class AuthService {
 
     await userRepository.savePasswordResetToken(user.id, tokenHash, expiresAt);
 
-    try {
-      await emailService.sendPasswordResetEmail(user.email, user.displayName, rawToken);
-    } catch (emailErr) {
-      console.warn('[AuthService Warning] Failed to dispatch email via SMTP. Dev link was printed above.');
-    }
+    setImmediate(() => {
+      emailService.sendPasswordResetEmail(user.email, user.displayName, rawToken).catch((emailErr) => {
+        console.warn('[AuthService Warning] Failed to dispatch email via SMTP. Dev link was printed above:', emailErr);
+      });
+    });
   }
 
   async resetPassword(dto: ResetPasswordDTO): Promise<void> {
@@ -392,11 +422,11 @@ export class AuthService {
     console.log(`Expires in: 10 minutes`);
     console.log('======================================================\n');
 
-    try {
-      await emailService.sendEmailVerificationOtp(user.email, user.displayName, otpCode, 10);
-    } catch (err) {
-      console.warn('[AuthService Warning] Failed to dispatch OTP email via SMTP, dev code logged above.');
-    }
+    setImmediate(() => {
+      emailService.sendEmailVerificationOtp(user.email, user.displayName, otpCode, 10).catch((err) => {
+        console.warn('[AuthService Warning] Failed to dispatch OTP email via SMTP, dev code logged above:', err);
+      });
+    });
   }
 
   async verifyOtpAndChangePassword(userId: string, dto: ChangePasswordWithOtpDTO): Promise<void> {
@@ -437,7 +467,7 @@ export class AuthService {
     }
   }
 
-  private generateTokenPair(payload: AuthUserPayload): TokenPair {
+  public generateTokenPair(payload: AuthUserPayload): TokenPair {
     const accessOptions: SignOptions = { expiresIn: env.jwtAccessExpiresIn as SignOptions['expiresIn'] };
     const refreshOptions: SignOptions = { expiresIn: env.jwtRefreshExpiresIn as SignOptions['expiresIn'] };
 
@@ -471,6 +501,8 @@ export class AuthService {
 
     return {
       ...sanitized,
+      credits: user.credits ?? DEFAULT_INITIAL_CREDITS,
+      hasNotifiedOutOfCredits: user.hasNotifiedOutOfCredits ?? false,
       isEmailVerified: user.isEmailVerified !== false,
       hasPassword: !!passwordHash
     };

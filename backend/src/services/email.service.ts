@@ -25,6 +25,9 @@ export class EmailService {
   private initTransporter(): void {
     if (env.smtpUser && env.smtpUser.trim() !== '' && env.smtpPass && env.smtpPass.trim() !== '') {
       this.transporter = nodemailer.createTransport({
+        pool: true,
+        maxConnections: 5,
+        maxMessages: 100,
         host: env.smtpHost,
         port: env.smtpPort,
         secure: env.smtpSecure,
@@ -298,6 +301,86 @@ export class EmailService {
       html,
       text: `Hello ${displayName},\n\nYour Skipli Canvas login code is: ${otpCode}\nValid for ${expiresInMinutes} minutes.`,
     });
+  }
+
+  /**
+   * 4. Send notification email when user's credits fall below the minimum threshold required for AI generation.
+   * Generic and scalable: suitable for trial users and subscribers who ran out of credits.
+   * Reassures user that their source code is safe and 100% free to download, provides clear top-up instructions.
+   */
+  async sendOutOfCreditsEmail(toEmail: string, displayName: string): Promise<void> {
+    const pricingUrl = `${env.frontendUrl}/dashboard?upgrade=true`;
+
+    const content = `
+      <div style="text-align: center; margin-bottom: 24px;">
+        <span style="display: inline-block; padding: 6px 16px; background-color: #FEF3C7; color: #92400E; font-size: 12px; font-weight: 700; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.5px;">
+          ⚡ AI Credits Depleted
+        </span>
+      </div>
+
+      <h2 style="margin: 0 0 16px; font-size: 20px; font-weight: 700; color: #0B192C; text-align: center;">
+        Your AI Generation Credits Have Run Out
+      </h2>
+
+      <p style="margin: 0 0 16px; font-size: 15px; line-height: 1.6; color: #334155;">
+        Hello <strong>${displayName}</strong>,
+      </p>
+
+      <p style="margin: 0 0 16px; font-size: 15px; line-height: 1.6; color: #475569;">
+        Your Skipli Canvas account has fallen below the minimum balance required to generate new websites or apply AI modifications.
+      </p>
+
+      <!-- Source code preservation assurance box -->
+      <div style="background-color: #F8FAFC; border-left: 4px solid #D4AF37; padding: 16px 20px; border-radius: 6px; margin: 24px 0;">
+        <h3 style="margin: 0 0 8px; font-size: 14px; font-weight: 700; color: #0B192C;">
+          🛡️ Your websites and source code remain 100% safe!
+        </h3>
+        <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #64748B;">
+          All web applications you have generated remain securely preserved in your account. You can preview them live and <strong>download the complete, clean HTML/CSS/JS source code completely FREE</strong> at any time.
+        </p>
+      </div>
+
+      <!-- Instructions on how to add credits -->
+      <div style="margin: 24px 0; padding: 20px; background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px;">
+        <h4 style="margin: 0 0 12px; font-size: 14px; font-weight: 700; color: #0B192C;">
+          📋 How to replenish your credits:
+        </h4>
+        <ol style="margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.7; color: #475569;">
+          <li>Click the <strong>Top Up Credits & Upgrade</strong> button below.</li>
+          <li>Choose a credit pack or monthly plan (Starter, Creator, or Pro Studio) that fits your needs.</li>
+          <li>Complete checkout; your credits will be added to your balance immediately so you can resume building right away.</li>
+        </ol>
+      </div>
+
+      <!-- Upgrade / Top-up CTA Button -->
+      <table role="presentation" cellspacing="0" cellpadding="0" style="margin: 0 auto 32px;">
+        <tr>
+          <td align="center" style="border-radius: 8px; background-color: #0B192C;">
+            <a href="${pricingUrl}" target="_blank" style="display: inline-block; padding: 14px 36px; font-size: 15px; font-weight: 700; color: #FFFFFF; text-decoration: none; border-radius: 8px; border: 1px solid #D4AF37; box-shadow: 0 4px 12px rgba(11, 25, 44, 0.15);">
+              Top Up Credits & Upgrade
+            </a>
+          </td>
+        </tr>
+      </table>
+    `;
+
+    const html = this.renderBrandedLayout({
+      title: 'Action Required: Your Skipli Canvas credits have run out',
+      content,
+      footerNote: 'This notification is sent once when your balance drops below the minimum required for AI generation. You will not receive further alerts until you top up.'
+    });
+
+    await this.sendMail({
+      to: toEmail,
+      subject: '⚡ Action Required: Your Skipli Canvas AI credits have run out',
+      html,
+      text: `Hello ${displayName}!\n\nYour Skipli Canvas account has run out of available AI generation credits. Your saved websites remain 100% safe and free to download.\n\nTo add credits and resume creating, visit: ${pricingUrl}`,
+    });
+  }
+
+  // Alias for backward compatibility
+  async sendTrialCompletedEmail(toEmail: string, displayName: string): Promise<void> {
+    return this.sendOutOfCreditsEmail(toEmail, displayName);
   }
 }
 

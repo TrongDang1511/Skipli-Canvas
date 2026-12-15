@@ -28,6 +28,7 @@ interface AuthContextType {
   logout: () => Promise<void>;
   clearError: () => void;
   updateUserDisplayName: (newDisplayName: string) => void;
+  updateUser: (partialUser: Partial<User>) => void;
 }
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -205,6 +206,10 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     setUser((prev) => (prev ? { ...prev, displayName: newDisplayName } : null));
   }, []);
 
+  const updateUser = useCallback((partialUser: Partial<User>) => {
+    setUser((prev) => (prev ? { ...prev, ...partialUser } : null));
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -221,7 +226,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         setCredentials,
         logout,
         clearError,
-        updateUserDisplayName
+        updateUserDisplayName,
+        updateUser
       }}
     >
       {children}

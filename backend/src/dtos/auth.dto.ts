@@ -124,6 +124,8 @@ export interface UserResponseDTO {
   displayName: string;
   isEmailVerified?: boolean;
   hasPassword?: boolean;
+  credits?: number;
+  hasNotifiedOutOfCredits?: boolean;
   createdAt: string;
   updatedAt?: string;
 }

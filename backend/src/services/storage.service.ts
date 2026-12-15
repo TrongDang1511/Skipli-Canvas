@@ -1,7 +1,12 @@
+import { randomUUID } from 'crypto';
 import { StorageFileMetadata } from '../models/storage.model';
 import { s3Service } from './s3.service';
 import { sessionRepository } from '../repositories/session.repository';
-import { GroupedSessionStorageItem, StorageFileVersionItem } from '../dtos/storage.dto';
+import {
+  ALLOWED_PUBLIC_IMAGE_FOLDERS,
+  GroupedSessionStorageItem,
+  StorageFileVersionItem,
+} from '../dtos/storage.dto';
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -30,59 +35,108 @@ export class StorageService {
     const result: GroupedSessionStorageItem[] = [];
 
     for (const session of sessions) {
-      const s3Key = session.s3Key || `users/${userId}/sessions/${session.id}/index.html`;
-
-      // 2. Lấy toàn bộ versions thực tế từ MinIO / S3
-      const s3Versions = await s3Service.listObjectVersions(s3Key);
-      if (!s3Versions || s3Versions.length === 0) {
-        continue;
-      }
-
-      // 3. Lấy toàn bộ messages của session để map metadata (version, type, s3VersionId)
+      const defaultS3Key = session.s3Key || `users/${userId}/sessions/${session.id}/index.html`;
       const messages = await sessionRepository.findMessagesBySessionId(session.id, userId);
-      const msgByVersionId = new Map<string, (typeof messages)[0]>();
-      for (const msg of messages) {
-        if (msg.s3VersionId) {
-          msgByVersionId.set(msg.s3VersionId, msg);
-        }
-      }
 
-      // 4. Xác định activeVersion của session
+      // Xác định activeVersion của session
       let activeVersion = 'v1.1';
-      if (session.s3VersionId && msgByVersionId.has(session.s3VersionId)) {
-        activeVersion = (msgByVersionId.get(session.s3VersionId)!.version || 'v1.1')
-          .replace(/\s*\([^)]*\)/g, '')
-          .trim();
-      } else if (session.versionCount > 0) {
+      if (session.versionCount > 0) {
         activeVersion = `v1.${session.versionCount}`;
       }
 
-      // 5. Duyệt từng version từ S3 và tạo StorageFileVersionItem
       const files: StorageFileVersionItem[] = [];
-      for (const v of s3Versions) {
-        const msg = msgByVersionId.get(v.versionId);
-        const isManual = msg?.sender === 'system' || msg?.eventType === 'manual_edit';
-        const type: 'ai' | 'manual' = isManual ? 'manual' : 'ai';
-        const rawVersion = msg?.version || (v.isLatest ? activeVersion : 'v1.X');
-        const versionLabel = rawVersion.replace(/\s*\([^)]*\)/g, '').trim();
-        const isActive = Boolean(session.s3VersionId ? session.s3VersionId === v.versionId : v.isLatest);
 
-        // Ký Presigned View URL cho version này
-        const s3Info = await s3Service.getOrGeneratePresignedViewUrl(s3Key, undefined, undefined, v.versionId);
+      if (s3Service.supportsObjectVersioning()) {
+        // 1A. MinIO / S3 Native Versioning (VersionId trên 1 key index.html)
+        const s3Versions = await s3Service.listObjectVersions(defaultS3Key);
+        if (!s3Versions || s3Versions.length === 0) {
+          continue;
+        }
 
-        files.push({
-          id: `${s3Key.replace(/[^a-zA-Z0-9_-]/g, '_')}__${v.versionId}`,
-          fileName: 'index.html',
-          version: versionLabel,
-          versionId: v.versionId,
-          type,
-          s3Key,
-          sizeBytes: v.size,
-          sizeFormatted: formatBytes(v.size),
-          presignedUrl: s3Info.presignedUrl,
-          isActive,
-          createdAt: v.lastModified || msg?.createdAt || session.updatedAt,
-        });
+        const msgByVersionId = new Map<string, (typeof messages)[0]>();
+        for (const msg of messages) {
+          if (msg.s3VersionId) {
+            msgByVersionId.set(msg.s3VersionId, msg);
+          }
+        }
+        if (session.s3VersionId && msgByVersionId.has(session.s3VersionId)) {
+          activeVersion = (msgByVersionId.get(session.s3VersionId)!.version || activeVersion)
+            .replace(/\s*\([^)]*\)/g, '')
+            .trim();
+        }
+
+        for (const v of s3Versions) {
+          const msg = msgByVersionId.get(v.versionId);
+          const isManual = msg?.sender === 'system' || msg?.eventType === 'manual_edit';
+          const type: 'ai' | 'manual' = isManual ? 'manual' : 'ai';
+          const rawVersion = msg?.version || (v.isLatest ? activeVersion : 'v1.X');
+          const versionLabel = rawVersion.replace(/\s*\([^)]*\)/g, '').trim();
+          const isActive = Boolean(session.s3VersionId ? session.s3VersionId === v.versionId : v.isLatest);
+
+          const s3Info = await s3Service.getOrGeneratePresignedViewUrl(defaultS3Key, undefined, undefined, v.versionId);
+
+          files.push({
+            id: `${defaultS3Key.replace(/[^a-zA-Z0-9_-]/g, '_')}__${v.versionId}`,
+            fileName: 'index.html',
+            version: versionLabel,
+            versionId: v.versionId,
+            type,
+            s3Key: defaultS3Key,
+            sizeBytes: v.size,
+            sizeFormatted: formatBytes(v.size),
+            presignedUrl: s3Info.presignedUrl,
+            isActive,
+            createdAt: v.lastModified || msg?.createdAt || session.updatedAt,
+          });
+        }
+      } else {
+        // 1B. DigitalOcean Spaces / Path-based versioning (v1.1.html, v1.2.html...)
+        const sessionPrefix = `users/${userId}/sessions/${session.id}/`;
+        const objects = await s3Service.listObjectsByPrefix(sessionPrefix);
+        const htmlObjects = objects.filter((o) => o.key.endsWith('.html'));
+        if (htmlObjects.length === 0) {
+          continue;
+        }
+
+        const msgByKey = new Map<string, (typeof messages)[0]>();
+        const msgByVersion = new Map<string, (typeof messages)[0]>();
+        for (const msg of messages) {
+          if (msg.s3Key) msgByKey.set(msg.s3Key, msg);
+          if (msg.version) {
+            msgByVersion.set(msg.version.replace(/\s*\([^)]*\)/g, '').trim(), msg);
+          }
+        }
+
+        for (const obj of htmlObjects) {
+          const rawFileName = obj.key.split('/').pop() || 'index.html';
+          const versionFromFile = rawFileName.replace(/\.html$/i, '');
+          const msg = msgByKey.get(obj.key) || msgByVersion.get(versionFromFile);
+          const isManual = msg?.sender === 'system' || msg?.eventType === 'manual_edit';
+          const type: 'ai' | 'manual' = isManual ? 'manual' : 'ai';
+          const versionLabel = (msg?.version || (versionFromFile === 'index' ? activeVersion : versionFromFile))
+            .replace(/\s*\([^)]*\)/g, '')
+            .trim();
+          const isActive = session.s3Key ? session.s3Key === obj.key : obj.key === defaultS3Key;
+          if (isActive) {
+            activeVersion = versionLabel;
+          }
+
+          const s3Info = await s3Service.getOrGeneratePresignedViewUrl(obj.key);
+
+          files.push({
+            id: `${obj.key.replace(/[^a-zA-Z0-9_-]/g, '_')}__${versionLabel}`,
+            fileName: rawFileName,
+            version: versionLabel,
+            versionId: versionLabel,
+            type,
+            s3Key: obj.key,
+            sizeBytes: obj.size,
+            sizeFormatted: formatBytes(obj.size),
+            presignedUrl: s3Info.presignedUrl,
+            isActive,
+            createdAt: obj.lastModified || msg?.createdAt || session.updatedAt,
+          });
+        }
       }
 
       // Sắp xếp các files trong session theo thời gian tạo mới nhất lên đầu
@@ -115,8 +169,9 @@ export class StorageService {
   ): Promise<{ downloadUrl: string; fileName: string } | null> {
     let s3Key = fileIdOrS3Key;
     let targetVersionId = versionId;
+    let fileName = 'index.html';
 
-    // Phân tích nếu fileId có dạng `${s3Key}__${versionId}`
+    // 1. Phân tích nếu fileId có dạng `${s3Key}__${versionId}` (từ Grouped Storage modal)
     if (fileIdOrS3Key.includes('__')) {
       const parts = fileIdOrS3Key.split('__');
       if (parts.length >= 2) {
@@ -125,26 +180,62 @@ export class StorageService {
       }
     }
 
-    // Nếu s3Key là dạng id encode (users_..._index_html), tìm lại session gốc
+    // 2. Kiểm tra nếu fileIdOrS3Key chính là sessionId trực tiếp của user
+    const directSession = await sessionRepository.findSessionById(s3Key, userId);
+    if (directSession) {
+      s3Key = directSession.s3Key || `users/${userId}/sessions/${directSession.id}/index.html`;
+      targetVersionId = targetVersionId || directSession.s3VersionId;
+      if (directSession.title) {
+        const cleanTitle = directSession.title.trim().replace(/[^a-zA-Z0-9_\-\s]/g, '').replace(/\s+/g, '_');
+        if (cleanTitle) {
+          fileName = `${cleanTitle}.html`;
+        }
+      }
+    }
+
+    // 3. Nếu s3Key là dạng id encode (users_..._html), tìm lại session gốc
     if (s3Key.startsWith('users_')) {
       const sessions = await sessionRepository.findSessionsByUserId(userId);
       for (const s of sessions) {
         if (s3Key.includes(s.id)) {
-          s3Key = s.s3Key || `users/${userId}/sessions/${s.id}/index.html`;
+          if (!s3Service.supportsObjectVersioning() && targetVersionId && /^v\d+/i.test(targetVersionId)) {
+            s3Key = `users/${userId}/sessions/${s.id}/${targetVersionId}.html`;
+            targetVersionId = undefined;
+          } else {
+            s3Key = s.s3Key || `users/${userId}/sessions/${s.id}/index.html`;
+            targetVersionId = targetVersionId || s.s3VersionId;
+          }
+          if (s.title) {
+            const cleanTitle = s.title.trim().replace(/[^a-zA-Z0-9_\-\s]/g, '').replace(/\s+/g, '_');
+            if (cleanTitle) {
+              fileName = `${cleanTitle}.html`;
+            }
+          }
           break;
         }
       }
     }
 
-    // Chuẩn hóa định dạng s3Key nếu thiếu tiền tố
+    // 4. Chuẩn hóa định dạng s3Key nếu thiếu tiền tố users/${userId}/
     if (!s3Key.startsWith(`users/${userId}/`)) {
       const cleanParts = s3Key.split('sessions/');
       if (cleanParts.length >= 2) {
         s3Key = `users/${userId}/sessions/${cleanParts[1]}`;
+      } else {
+        s3Key = `users/${userId}/sessions/${s3Key}/index.html`;
       }
     }
 
-    const fileName = 'index.html';
+    // 5. Đảm bảo s3Key trỏ đến một file .html hợp lệ (không ghi đè các file v1.X.html)
+    if (!s3Key.endsWith('.html')) {
+      s3Key = s3Key.replace(/\/+$/, '') + '/index.html';
+    }
+
+    // 6. Check if file actually exists in S3 before generating download link
+    const fileExists = await s3Service.doesObjectExist(s3Key, targetVersionId);
+    if (!fileExists) {
+      return null;
+    }
 
     try {
       const downloadUrl = await s3Service.getPresignedDownloadUrl(s3Key, fileName, targetVersionId);
@@ -159,9 +250,10 @@ export class StorageService {
    * Xóa file vật lý khỏi MinIO / S3
    */
   public async deleteStorageFile(userId: string, fileIdOrS3Key: string): Promise<boolean> {
+    const cleanIdOrKey = fileIdOrS3Key.includes('__') ? fileIdOrS3Key.split('__')[0] : fileIdOrS3Key;
     const userFiles = await s3Service.listUserFiles(userId);
     const target = userFiles.find(
-      (f) => f.id === fileIdOrS3Key || f.s3Key === fileIdOrS3Key
+      (f) => f.id === fileIdOrS3Key || f.id === cleanIdOrKey || f.s3Key === fileIdOrS3Key
     );
 
     const s3KeyToDelete = target ? target.s3Key : fileIdOrS3Key;
@@ -178,6 +270,47 @@ export class StorageService {
     }
     const deletedS3 = await s3Service.deleteObject(s3KeyToDelete);
     return deletedS3;
+  }
+
+  /**
+   * Upload ảnh công khai dùng chung (Logo, Avatar, Gallery...) lên MinIO / S3.
+   * Trả về cả url tĩnh (public) lẫn s3Key (relative path để lưu DB).
+   */
+  public async uploadPublicImage(
+    userId: string,
+    imageBase64: string,
+    folder: (typeof ALLOWED_PUBLIC_IMAGE_FOLDERS)[number] = 'logos',
+    sessionId?: string
+  ): Promise<{ url: string; s3Key: string }> {
+    const match = imageBase64.match(/^data:(image\/(?:png|jpeg|jpg|webp|svg\+xml));base64,(.+)$/i);
+    if (!match) {
+      throw new Error('INVALID_IMAGE_FORMAT');
+    }
+
+    const mimeType = match[1].toLowerCase();
+    const buffer = Buffer.from(match[2], 'base64');
+
+    if (buffer.length > 5 * 1024 * 1024) {
+      throw new Error('IMAGE_TOO_LARGE');
+    }
+
+    const ext = mimeType.includes('svg')
+      ? 'svg'
+      : mimeType.includes('png')
+      ? 'png'
+      : mimeType.includes('webp')
+      ? 'webp'
+      : 'jpg';
+
+    const s3Key = sessionId
+      ? `users/${userId}/sessions/${sessionId}/images/${folder}_${randomUUID()}.${ext}`
+      : `public-media/${folder}/${userId}/${randomUUID()}.${ext}`;
+
+    const result = await s3Service.uploadImageBuffer(s3Key, buffer, mimeType);
+    return {
+      url: result.staticUrl,
+      s3Key,
+    };
   }
 }
 

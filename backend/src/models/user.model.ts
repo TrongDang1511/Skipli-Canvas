@@ -13,6 +13,14 @@ export interface User {
   loginOtpHash?: string | null;
   loginOtpExpiresAt?: string | null;
 
+  // Lead capture & Phone OTP verification
+  hasSubmittedLead?: boolean;
+  phone?: string | null;
+  phoneVerified?: boolean;
+
+  credits?: number;
+  hasNotifiedOutOfCredits?: boolean;
+
   createdAt: string;
   updatedAt: string;
   [key: string]: any;

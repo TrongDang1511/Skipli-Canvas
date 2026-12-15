@@ -2,8 +2,13 @@ export interface User {
   id: string;
   email: string;
   displayName: string;
+  credits?: number;
+  hasNotifiedOutOfCredits?: boolean;
   isEmailVerified?: boolean;
   hasPassword?: boolean;
+  hasSubmittedLead?: boolean;
+  phone?: string | null;
+  phoneVerified?: boolean;
   createdAt: string;
   updatedAt?: string;
   [key: string]: any;
