@@ -135,12 +135,31 @@ export function useVisualBridge({
     }
   }, [iframeRef]);
 
-  // Quét danh sách Sections hiện tại
+  // Giữ reference ổn định cho onSaveHtml để tránh tái tạo handleSave & attachBridgeListeners gây lặp vô hạn
+  const onSaveHtmlRef = useRef(onSaveHtml);
+  useEffect(() => {
+    onSaveHtmlRef.current = onSaveHtml;
+  }, [onSaveHtml]);
+
+  // Quét danh sách Sections hiện tại (chỉ cập nhật state khi danh sách thực sự thay đổi)
   const refreshSections = useCallback(() => {
     const doc = getIframeDoc();
     if (!doc) return;
     const scanned = scanSections(doc);
-    setSectionsList(scanned);
+    setSectionsList((prev) => {
+      if (
+        prev.length === scanned.length &&
+        prev.every(
+          (item, idx) =>
+            item.id === scanned[idx]?.id &&
+            item.name === scanned[idx]?.name &&
+            item.isHidden === scanned[idx]?.isHidden
+        )
+      ) {
+        return prev;
+      }
+      return scanned;
+    });
   }, [getIframeDoc]);
 
   // Inject CSS styles cho Inspector & Text Editing vào Iframe
@@ -448,9 +467,51 @@ export function useVisualBridge({
     syncHistoryState();
   }, [syncHistoryState]);
 
+  // Helper tìm thẻ <img> mục tiêu, hỗ trợ xuyên qua các lớp phủ overlay (position: absolute) đè lên ảnh
+  const resolveImageTarget = useCallback((target: HTMLElement | null): HTMLElement | null => {
+    if (!target || target === target.ownerDocument?.body) return null;
+
+    const directImg = target.closest('img');
+    if (directImg) return directImg as HTMLElement;
+    if (isImageTarget(target)) return target;
+
+    const win = target.ownerDocument?.defaultView;
+    if (!win) return null;
+
+    // Kiểm tra xem target hoặc cha gần (tối đa 2 cấp) có phải lớp overlay absolute phủ lên một <img> anh em không
+    let overlayCandidate: HTMLElement | null = target;
+    for (let depth = 0; depth < 2 && overlayCandidate && overlayCandidate !== target.ownerDocument?.body; depth++) {
+      const style = win.getComputedStyle(overlayCandidate);
+      const parent: HTMLElement | null = overlayCandidate.parentElement;
+      if (style.position === 'absolute' && parent) {
+        const siblingImgs = Array.from(parent.querySelectorAll('img'));
+        if (siblingImgs.length === 1) {
+          const img = siblingImgs[0] as HTMLElement;
+          const tRect = target.getBoundingClientRect();
+          const iRect = img.getBoundingClientRect();
+          const centerX = tRect.left + tRect.width / 2;
+          const centerY = tRect.top + tRect.height / 2;
+          if (
+            iRect.width > 0 &&
+            iRect.height > 0 &&
+            centerX >= iRect.left &&
+            centerX <= iRect.right &&
+            centerY >= iRect.top &&
+            centerY <= iRect.bottom
+          ) {
+            return img;
+          }
+        }
+      }
+      overlayCandidate = parent;
+    }
+
+    return null;
+  }, []);
+
   // Helper tính toán thông tin Image Target
   const updateImageTarget = useCallback((target: HTMLElement) => {
-    const imgEl = target.closest('img') || (isImageTarget(target) ? target : null);
+    const imgEl = resolveImageTarget(target);
     if (imgEl && imgEl !== target.ownerDocument?.body) {
       const info = extractImageSource(imgEl as HTMLElement);
       const rect = imgEl.getBoundingClientRect();
@@ -471,7 +532,7 @@ export function useVisualBridge({
         setImageTarget(null);
       }
     }
-  }, [iframeRef, isImageModalOpen]);
+  }, [iframeRef, isImageModalOpen, resolveImageTarget]);
 
   // Cập nhật thông tin thẻ con trong Grid/Flex
   const updateCardSibling = useCallback((target: HTMLElement) => {
@@ -491,7 +552,7 @@ export function useVisualBridge({
   // Hành động Lưu Thay Đổi
   const handleSave = useCallback(async () => {
     const doc = getIframeDoc();
-    if (!doc || !onSaveHtml) return;
+    if (!doc || !onSaveHtmlRef.current) return;
 
     // Chốt văn bản đang gõ dở nếu có trước khi trích xuất HTML sạch
     const currentEditing = doc.querySelector('.skipli-text-editing') as HTMLElement;
@@ -502,14 +563,14 @@ export function useVisualBridge({
     try {
       setIsSaving(true);
       const cleanHtml = cleanInspectorArtifacts(doc);
-      await onSaveHtml(cleanHtml);
+      await onSaveHtmlRef.current(cleanHtml);
       setIsDirty(false);
     } catch (err) {
       console.error('Lỗi khi lưu HTML trực quan:', err);
     } finally {
       setIsSaving(false);
     }
-  }, [getIframeDoc, onSaveHtml, stopEditingElement]);
+  }, [getIframeDoc, stopEditingElement]);
 
   // Thiết lập các listeners khi ở Edit Mode hoặc khi iframe load
   const attachBridgeListeners = useCallback(() => {
@@ -699,7 +760,7 @@ export function useVisualBridge({
       const target = e.target as HTMLElement;
       if (!target || target === doc.body) return;
 
-      const imgTarget = target.closest('img') || (isImageTarget(target) ? target : null);
+      const imgTarget = resolveImageTarget(target);
       if (imgTarget) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -800,9 +861,11 @@ export function useVisualBridge({
         return;
       }
 
-      const imgTarget = target.closest('img') || (isImageTarget(target) ? target : null);
+      const imgTarget = resolveImageTarget(target);
       if (imgTarget) {
         updateImageTarget(target);
+      } else if (!isImageModalOpen) {
+        setImageTarget(null);
       }
 
       doc.querySelectorAll('.skipli-hovered').forEach((el) => el.classList.remove('skipli-hovered'));

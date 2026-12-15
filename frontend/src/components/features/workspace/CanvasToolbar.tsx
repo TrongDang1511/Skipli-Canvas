@@ -1,11 +1,14 @@
-import { FC } from 'react';
+import { FC, useState, useRef, useEffect } from 'react';
 import { ViewportMode, ViewMode } from '../../../types/chat.types';
 import { CanvasEditorMode } from '../../../types/editor.types';
 import { cn } from '../../../utils/cn';
+import { PublishPopover } from './PublishPopover';
+import { FreePublishPopover } from './FreePublishPopover';
 import {
   RotateCw,
   ExternalLink,
   Globe,
+  Link2,
   Loader2,
   Eye,
   PenTool,
@@ -18,6 +21,7 @@ import {
   Layers,
   Undo2,
   Redo2,
+  Rocket,
 } from 'lucide-react';
 
 interface CanvasToolbarProps {
@@ -60,6 +64,25 @@ interface CanvasToolbarProps {
   hasStorageError: boolean;
   presignedUrl?: string;
   isStreaming: boolean;
+
+  // One-Click Deploy (Bunny.net CDN)
+  publishedUrl?: string;
+  publishedVersion?: string;
+  currentVersion?: string;
+  lastPublishedAt?: string;
+  isDeploying?: boolean;
+  onDeploy?: () => void;
+
+  // Free Public Site (/site/:slug lưu DB)
+  sessionTitle?: string;
+  freeSiteUrl?: string;
+  freeSiteSlug?: string;
+  freeSiteVersion?: string;
+  lastFreePublishedAt?: string;
+  isPublishingFree?: boolean;
+  freeConflictError?: { message: string; suggestions: string[] } | null;
+  onClearFreeConflict?: () => void;
+  onPublishFree?: (slug: string) => void;
 }
 
 export const CanvasToolbar: FC<CanvasToolbarProps> = ({
@@ -92,11 +115,41 @@ export const CanvasToolbar: FC<CanvasToolbarProps> = ({
   hasStorageError,
   presignedUrl,
   isStreaming,
+  publishedUrl,
+  publishedVersion,
+  currentVersion,
+  lastPublishedAt,
+  isDeploying = false,
+  onDeploy,
+  sessionTitle,
+  freeSiteUrl,
+  freeSiteSlug,
+  freeSiteVersion,
+  lastFreePublishedAt,
+  isPublishingFree = false,
+  freeConflictError,
+  onClearFreeConflict,
+  onPublishFree,
 }) => {
+  const [isPublishOpen, setIsPublishOpen] = useState(false);
+  const [isFreePublishOpen, setIsFreePublishOpen] = useState(false);
+  const wasDeployingRef = useRef(false);
+  const resolvedCurrentVersion = currentVersion || 'v1.1';
+  const isOutdatedLive = Boolean(publishedUrl && publishedVersion && publishedVersion !== resolvedCurrentVersion);
+  const isOutdatedFree = Boolean(freeSiteUrl && freeSiteVersion && freeSiteVersion !== resolvedCurrentVersion);
+
+  useEffect(() => {
+    if (wasDeployingRef.current && !isDeploying && publishedUrl) {
+      setIsPublishOpen(true);
+    }
+    wasDeployingRef.current = Boolean(isDeploying);
+  }, [isDeploying, publishedUrl]);
+
   return (
-    <div className="h-10 bg-white dark:bg-[#0B192C] border border-slate-200/90 dark:border-slate-800 rounded-lg px-2.5 flex items-center justify-between text-xs text-slate-700 dark:text-stone-300 mb-2 shrink-0 shadow-xs dark:shadow-md min-w-0 gap-2 transition-colors duration-200">
+    <div className="relative mb-2 shrink-0">
+      <div className="h-10 bg-white dark:bg-[#0B192C] border border-slate-200/90 dark:border-slate-800 rounded-lg px-2 sm:px-2.5 flex items-center justify-between text-xs text-slate-700 dark:text-stone-300 shadow-xs dark:shadow-md min-w-0 gap-1.5 sm:gap-2 transition-colors duration-200 overflow-x-auto overflow-y-hidden no-scrollbar">
       {/* Cụm trái: Điều khiển chế độ & Viewport */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         <button
           onClick={onRefresh}
           title="Reload preview"
@@ -169,14 +222,14 @@ export const CanvasToolbar: FC<CanvasToolbarProps> = ({
             onClick={onToggleSectionDrawer}
             title="View and reorder layout sections"
             className={cn(
-              'flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer border',
+              'flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer border',
               isSectionDrawerOpen
                 ? 'bg-[#0B192C] text-[#D4AF37] dark:bg-[#1E3E62] dark:text-[#D4AF37] border-[#D4AF37]/60 shadow-xs'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-stone-300 border-slate-200 dark:border-slate-700 hover:text-slate-950 dark:hover:text-white'
             )}
           >
             <Layers className="w-3.5 h-3.5 stroke-[1.75] text-[#D4AF37]" />
-            <span className="hidden sm:inline">Sections</span>
+            <span className="hidden 2xl:inline">Sections</span>
           </button>
         )}
 
@@ -233,7 +286,7 @@ export const CanvasToolbar: FC<CanvasToolbarProps> = ({
             disabled={isSaving || !isDirty}
             title={isDirty ? 'Save changes (Ctrl+S)' : 'All changes saved'}
             className={cn(
-              'flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer border',
+              'flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer border shrink-0',
               isDirty
                 ? 'bg-[#1E3E62] hover:bg-[#28507e] text-white border-[#16304d] dark:bg-[#1E3E62] dark:hover:bg-[#28507e] dark:border-blue-400/30 shadow-xs'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-700 opacity-60 cursor-not-allowed'
@@ -244,9 +297,10 @@ export const CanvasToolbar: FC<CanvasToolbarProps> = ({
             ) : (
               <Save className="w-3 h-3 stroke-[1.75] text-[#D4AF37] dark:text-amber-300" />
             )}
-            <span>{isSaving ? 'Saving...' : 'Save Changes'}</span>
+            <span>{isSaving ? 'Saving...' : 'Save'}</span>
+            <span className="hidden 2xl:inline">{!isSaving && ' Changes'}</span>
             <kbd className={cn(
-              'text-[9px] font-medium px-1 py-0.2 rounded border transition',
+              'hidden 2xl:inline text-[9px] font-medium px-1 py-0.2 rounded border transition',
               isDirty
                 ? 'bg-white/15 border-white/25 text-white'
                 : 'border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500'
@@ -257,10 +311,10 @@ export const CanvasToolbar: FC<CanvasToolbarProps> = ({
           </button>
         )}
 
-        <div className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" />
+        <div className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
 
         {/* 3. Bộ chọn Viewport (Ẩn trên mobile < sm vì người dùng đang dùng thiết bị thật) */}
-        <div className="hidden sm:flex items-center gap-0.5 bg-slate-100 dark:bg-[#112240] p-0.5 rounded-lg border border-slate-200 dark:border-slate-700/80">
+        <div className="hidden sm:flex items-center gap-0.5 bg-slate-100 dark:bg-[#112240] p-0.5 rounded-lg border border-slate-200 dark:border-slate-700/80 shrink-0">
           <button
             type="button"
             onClick={() => setViewport('desktop')}
@@ -303,8 +357,11 @@ export const CanvasToolbar: FC<CanvasToolbarProps> = ({
         </div>
       </div>
 
-      {/* Cụm giữa: Địa chỉ URL giả lập */}
-      <div className="hidden lg:flex flex-1 max-w-[200px] xl:max-w-xs min-w-0 mx-2 bg-slate-100 dark:bg-[#112240] border border-slate-200 dark:border-slate-700/80 rounded-md px-2.5 py-1 items-center gap-1.5 text-[11px] text-slate-700 dark:text-stone-300 font-mono">
+      {/* Cụm giữa: Địa chỉ URL giả lập - Ẩn khi không đủ không gian hoặc đang ở chế độ Visual Edit */}
+      <div className={cn(
+        'flex-1 max-w-[180px] xl:max-w-xs min-w-0 mx-2 bg-slate-100 dark:bg-[#112240] border border-slate-200 dark:border-slate-700/80 rounded-md px-2.5 py-1 items-center gap-1.5 text-[11px] text-slate-700 dark:text-stone-300 font-mono shrink-0',
+        editorMode === 'visual_edit' ? 'hidden 2xl:flex' : 'hidden xl:flex'
+      )}>
         <Globe className="w-3 h-3 stroke-[1.75] text-[#D4AF37] shrink-0" />
         <span className="truncate">https://preview.skipli-canvas.app/landing-page</span>
         {isStreaming && (
@@ -316,30 +373,158 @@ export const CanvasToolbar: FC<CanvasToolbarProps> = ({
       </div>
 
       {/* Cụm phải: Toàn màn hình & Tải HTML */}
-      <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 ml-auto">
         <button
           onClick={onOpenNewTab}
           disabled={!presignedUrl || hasStorageError}
           title="Open in new tab (Full screen)"
-          className="flex items-center gap-1 text-[11px] text-slate-600 dark:text-stone-300 hover:text-slate-900 dark:hover:text-white font-medium transition cursor-pointer px-2 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed"
+          className="flex items-center gap-1 text-[11px] text-slate-600 dark:text-stone-300 hover:text-slate-900 dark:hover:text-white font-medium transition cursor-pointer px-1.5 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
         >
-          <span className="hidden md:inline">Full Screen</span>
           <ExternalLink className="w-3.5 h-3.5 stroke-[1.75] text-slate-400 dark:text-stone-400" />
+          <span className="hidden 2xl:inline">Full Screen</span>
         </button>
 
-        <div className="h-4 w-px bg-slate-200 dark:bg-slate-700" />
+        <div className="h-4 w-px bg-slate-200 dark:bg-slate-700 shrink-0" />
 
         <button
           onClick={onExport}
           disabled={!presignedUrl}
           title="Download HTML file"
-          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 bg-[#1E3E62] hover:bg-[#28507e] text-white dark:bg-[#1E3E62] dark:hover:bg-[#28507e] dark:border dark:border-blue-400/30 rounded-md font-semibold text-[11px] transition shadow-xs cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap touch-manipulation"
+          className="flex items-center gap-1.5 px-2 py-1 bg-[#1E3E62] hover:bg-[#28507e] text-white dark:bg-[#1E3E62] dark:hover:bg-[#28507e] dark:border dark:border-blue-400/30 rounded-md font-semibold text-[11px] transition shadow-xs cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap touch-manipulation shrink-0"
         >
           <Download className="w-3.5 h-3.5 stroke-[1.75] text-[#D4AF37] dark:text-amber-300" />
-          <span className="hidden sm:inline">Export HTML</span>
-          <span className="sm:hidden">Export</span>
+          <span className="hidden 2xl:inline">Export HTML</span>
+          <span className="hidden xl:inline 2xl:hidden">Export</span>
         </button>
+
+        {onPublishFree && (
+          <>
+            <div className="h-4 w-px bg-slate-200 dark:bg-slate-700 shrink-0" />
+            <button
+              type="button"
+              data-free-publish-trigger="true"
+              onClick={() => {
+                setIsPublishOpen(false);
+                setIsFreePublishOpen((prev) => !prev);
+              }}
+              disabled={!presignedUrl || isPublishingFree || isStreaming}
+              title={freeSiteUrl ? 'Manage free public site (/site/...)' : 'Publish free public link (/site/...)'}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-md font-semibold text-[11px] transition shadow-xs cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap touch-manipulation shrink-0 border',
+                isOutdatedFree
+                  ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 hover:bg-amber-100'
+                  : freeSiteUrl
+                  ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-300 dark:border-sky-700 text-sky-800 dark:text-sky-200 hover:bg-sky-100'
+                  : 'bg-white dark:bg-[#112240] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-stone-200 hover:bg-slate-50 dark:hover:bg-[#1a335c]'
+              )}
+            >
+              {isPublishingFree ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
+                  <span>Saving...</span>
+                </>
+              ) : isOutdatedFree ? (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                  <span>Update Free</span>
+                </>
+              ) : freeSiteUrl ? (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />
+                  <span>Free Live</span>
+                </>
+              ) : (
+                <>
+                  <Link2 className="w-3.5 h-3.5 stroke-[1.75] text-[#D4AF37]" />
+                  <span>Free Live</span>
+                </>
+              )}
+            </button>
+          </>
+        )}
+
+        {onDeploy && (
+          <>
+            <div className="h-4 w-px bg-slate-200 dark:bg-slate-700 shrink-0" />
+            <button
+              type="button"
+              onClick={() => {
+                setIsFreePublishOpen(false);
+                if (publishedUrl) {
+                  setIsPublishOpen((prev) => !prev);
+                } else {
+                  onDeploy();
+                }
+              }}
+              // Cố ý không đưa isDirty vào disabled để khi user bấm nút, Toast sẽ nhắc lưu (Ctrl+S) rõ ràng
+              disabled={!presignedUrl || isDeploying || isStreaming}
+              title={publishedUrl ? 'Manage live website' : 'Publish website to a public live link'}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-md font-semibold text-[11px] transition shadow-xs cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap touch-manipulation shrink-0 border',
+                isOutdatedLive
+                  ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 hover:bg-amber-100'
+                  : publishedUrl
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100'
+                  : 'bg-[#1E3E62] hover:bg-[#28507e] border-[#16304d] dark:border-blue-400/30 text-white'
+              )}
+            >
+              {isDeploying ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
+                  <span>Publishing...</span>
+                </>
+              ) : isOutdatedLive ? (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                  <span>Update Live</span>
+                </>
+              ) : publishedUrl ? (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>Live</span>
+                </>
+              ) : (
+                <>
+                  <Rocket className="w-3.5 h-3.5 stroke-[1.75] text-[#D4AF37]" />
+                  <span>Publish</span>
+                </>
+              )}
+            </button>
+          </>
+        )}
       </div>
+      </div>
+
+      {/* Đặt Popover ngoài thanh scroll ngang để không bị overflow-y-hidden cắt */}
+      {onPublishFree && (
+        <FreePublishPopover
+          isOpen={isFreePublishOpen}
+          onClose={() => setIsFreePublishOpen(false)}
+          sessionTitle={sessionTitle}
+          freeSiteUrl={freeSiteUrl}
+          freeSiteSlug={freeSiteSlug}
+          freeSiteVersion={freeSiteVersion}
+          currentVersion={resolvedCurrentVersion}
+          lastFreePublishedAt={lastFreePublishedAt}
+          isPublishing={Boolean(isPublishingFree)}
+          conflictError={freeConflictError}
+          onClearConflict={onClearFreeConflict}
+          onPublishFree={onPublishFree}
+        />
+      )}
+
+      {onDeploy && (
+        <PublishPopover
+          isOpen={isPublishOpen}
+          onClose={() => setIsPublishOpen(false)}
+          publishedUrl={publishedUrl}
+          publishedVersion={publishedVersion}
+          currentVersion={resolvedCurrentVersion}
+          lastPublishedAt={lastPublishedAt}
+          isDeploying={Boolean(isDeploying)}
+          onUpdateLive={onDeploy}
+        />
+      )}
     </div>
   );
 };

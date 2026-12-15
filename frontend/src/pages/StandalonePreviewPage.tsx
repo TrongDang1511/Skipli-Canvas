@@ -1,5 +1,6 @@
 import { FC, useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useAuth } from '../hooks/useAuth';
 import { sessionApi } from '../services/session.api';
 import { Session } from '../types/session.types';
 import { ViewportMode } from '../types/chat.types';
@@ -93,6 +94,14 @@ function prepareSafeStandaloneHtml(rawHtml: string): string {
 export const StandalonePreviewPage: FC = () => {
   const { sessionId } = useParams<{ sessionId: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
+
+  // Edge Case 3: Block standalone full-screen preview if first-time user hasn't submitted lead
+  useEffect(() => {
+    if (user && user.hasSubmittedLead !== true) {
+      navigate(`/workspace/${sessionId || ''}`, { replace: true });
+    }
+  }, [user?.hasSubmittedLead, sessionId, navigate]);
 
   const [session, setSession] = useState<Session | null>(null);
   const [htmlContent, setHtmlContent] = useState<string>('');

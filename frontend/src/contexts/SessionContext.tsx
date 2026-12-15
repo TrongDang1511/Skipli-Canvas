@@ -22,7 +22,8 @@ interface SessionContextType {
   renameSession: (id: string, title: string) => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
   deleteStorageFile: (fileId: string) => Promise<boolean>;
-  updateActiveSessionLatestHtml: (html: string) => void;
+  updateActiveSessionLatestHtml: (html: string, presignedUrl?: string) => void;
+  updateSessionMetadata: (sessionId: string, updates: Partial<Session>) => void;
   setActiveSessionId: (id: string | null) => void;
 }
 
@@ -207,12 +208,33 @@ export const SessionProvider: FC<{ children: ReactNode }> = ({ children }) => {
     []
   );
 
-  const updateActiveSessionLatestHtml = useCallback((html: string) => {
-    setActiveSession((prev) => (prev ? { ...prev, latestHtml: html } : null));
+  const updateActiveSessionLatestHtml = useCallback((html: string, presignedUrl?: string) => {
+    setActiveSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            latestHtml: html,
+            ...(presignedUrl !== undefined ? { presignedUrl } : {}),
+          }
+        : null
+    );
     setSessions((prev) =>
-      prev.map((s) => (s.id === activeSessionId ? { ...s, latestHtml: html } : s))
+      prev.map((s) =>
+        s.id === activeSessionId
+          ? {
+              ...s,
+              latestHtml: html,
+              ...(presignedUrl !== undefined ? { presignedUrl } : {}),
+            }
+          : s
+      )
     );
   }, [activeSessionId]);
+
+  const updateSessionMetadata = useCallback((sessionId: string, updates: Partial<Session>) => {
+    setActiveSession((prev) => (prev && prev.id === sessionId ? { ...prev, ...updates } : prev));
+    setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, ...updates } : s)));
+  }, []);
 
   return (
     <SessionContext.Provider
@@ -234,6 +256,7 @@ export const SessionProvider: FC<{ children: ReactNode }> = ({ children }) => {
         deleteSession,
         deleteStorageFile,
         updateActiveSessionLatestHtml,
+        updateSessionMetadata,
         setActiveSessionId,
       }}
     >

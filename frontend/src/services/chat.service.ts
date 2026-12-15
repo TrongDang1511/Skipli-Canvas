@@ -1,13 +1,23 @@
 import { ChatApiResponse } from '../types/chat.types';
-import axios from 'axios';
 import { API_BASE_URL, STORAGE_KEYS } from '../config/env.config';
+import { refreshTokenApi } from './auth.api';
+
+export interface ChatAssetsPayload {
+  logoS3Key?: string;
+  logoUrl?: string;
+  menuS3Key?: string;
+  menuUrl?: string;
+  menuFileName?: string;
+  menuImageBase64?: string;
+}
 
 export class ChatService {
   public async sendChat(
     prompt: string,
     sessionId?: string,
     signal?: AbortSignal,
-    isRetryAfterRefresh = false
+    isRetryAfterRefresh = false,
+    assets?: ChatAssetsPayload
   ): Promise<ChatApiResponse['data']> {
     const token = localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
 
@@ -18,29 +28,28 @@ export class ChatService {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ prompt, sessionId }),
+        body: JSON.stringify({
+          prompt,
+          sessionId,
+          ...(assets?.logoS3Key ? { logoS3Key: assets.logoS3Key } : {}),
+          ...(assets?.menuS3Key ? { menuS3Key: assets.menuS3Key } : {}),
+          ...(assets?.menuImageBase64 ? { menuImageBase64: assets.menuImageBase64 } : {}),
+        }),
         signal,
       });
 
       if (response.status === 401 && !isRetryAfterRefresh) {
-        const refreshToken = localStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
-        if (refreshToken) {
-          try {
-            const refreshRes = await axios.post(`${API_BASE_URL}/auth/refresh-token`, { refreshToken });
-            const newAccessToken = refreshRes.data?.data?.accessToken;
-            const newRefreshToken = refreshRes.data?.data?.refreshToken;
-
-            if (newAccessToken && newRefreshToken) {
-              localStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, newAccessToken);
-              localStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, newRefreshToken);
-              return this.sendChat(prompt, sessionId, signal, true);
-            }
-          } catch {
-            localStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN);
-            localStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
-            window.location.reload();
-            throw new Error('Session expired.');
+        try {
+          const refreshRes = await refreshTokenApi();
+          const newAccessToken = refreshRes.accessToken;
+          if (newAccessToken) {
+            localStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, newAccessToken);
+            return this.sendChat(prompt, sessionId, signal, true, assets);
           }
+        } catch {
+          localStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN);
+          window.location.reload();
+          throw new Error('Session expired.');
         }
       }
 
@@ -53,7 +62,13 @@ export class ChatService {
         throw new Error(message);
       }
 
-      const result = (await response.json()) as ChatApiResponse;
+      const result = (await response.json()) as ChatApiResponse & {
+        message?: string;
+        error?: string;
+      };
+      if (!result || !result.success || !result.data) {
+        throw new Error(result?.message || result?.error || 'AI generation failed');
+      }
       return result.data;
     } catch (error: unknown) {
       if (error instanceof DOMException && error.name === 'AbortError') {
@@ -103,6 +118,29 @@ export class ChatService {
     }
 
     return textOnly;
+  }
+
+  /**
+   * Gọi API dừng tiến trình chat và hoàn tiền hold credit đang pending
+   */
+  public async stopChat(): Promise<{ refunded: boolean; newBalance?: number }> {
+    const token = localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
+    try {
+      const res = await fetch(`${API_BASE_URL}/chat/stop`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      if (res.ok) {
+        const json = await res.json();
+        return json.data || { refunded: false };
+      }
+    } catch (e) {
+      console.warn('[ChatService] stopChat call failed:', e);
+    }
+    return { refunded: false };
   }
 }
 

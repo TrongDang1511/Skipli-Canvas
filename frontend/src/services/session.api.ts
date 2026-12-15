@@ -2,6 +2,23 @@ import { apiClient } from './api';
 import { Session, SessionDetail } from '../types/session.types';
 import { ChatMessage } from '../types/chat.types';
 
+export interface DeploySessionResult {
+  publishedUrl: string;
+  publishedSlug: string;
+  publishedVersion: string;
+  lastPublishedAt: string;
+  isUpdate: boolean;
+  purgeSucceeded: boolean;
+}
+
+export interface PublishFreeSiteResult {
+  freeSiteUrl: string;
+  freeSiteSlug: string;
+  freeSiteVersion: string;
+  lastFreePublishedAt: string;
+  isUpdate: boolean;
+}
+
 export interface RollbackTurnResult {
   sessionId: string;
   cutoffUserMessageId: string;
@@ -72,6 +89,16 @@ export class SessionApiService {
     const res = await apiClient.post(`/sessions/${sessionId}/rollback-milestone`, {
       milestoneMessageId,
     });
+    return res.data.data;
+  }
+
+  public async deploySession(id: string): Promise<DeploySessionResult> {
+    const res = await apiClient.post(`/sessions/${id}/deploy`);
+    return res.data.data;
+  }
+
+  public async publishFreeSite(id: string, slug?: string): Promise<PublishFreeSiteResult> {
+    const res = await apiClient.post(`/sessions/${id}/publish-free`, slug ? { slug } : {});
     return res.data.data;
   }
 }

@@ -24,3 +24,26 @@ export function validateBody(schema: ZodSchema) {
     }
   };
 }
+
+/**
+ * Validate and sanitize req.query with a Zod schema, storing typed output in res.locals.validatedQuery
+ */
+export function validateQuery(schema: ZodSchema) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    try {
+      res.locals.validatedQuery = schema.parse(req.query);
+      next();
+    } catch (error) {
+      if (error instanceof ZodError) {
+        const errorMessage = error.issues.map((issue) => issue.message).join(', ');
+        res.status(400).json({
+          success: false,
+          error: errorMessage,
+          details: error.issues
+        });
+        return;
+      }
+      next(error);
+    }
+  };
+}

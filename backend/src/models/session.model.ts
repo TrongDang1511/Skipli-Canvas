@@ -5,11 +5,28 @@ export interface Session {
   latestHtml: string;
   s3Key?: string;
   s3VersionId?: string;
+  logoS3Key?: string;
+  menuS3Keys?: string[];
   presignedUrl?: string;
   presignedExpiresAt?: number;
   versionCount: number;
+  // Thông tin One-Click Deploy (Bunny.net)
+  publishedUrl?: string;
+  publishedSlug?: string;
+  publishedVersion?: string;
+  lastPublishedAt?: string;
+  // Thông tin Free Public Site (lưu DB, hiển thị tại /site/:slug)
+  freeSiteUrl?: string;
+  freeSiteSlug?: string;
+  freeSiteVersion?: string;
+  lastFreePublishedAt?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SessionMessageAttachments {
+  logoUrl?: string;
+  menuUrl?: string;
 }
 
 export interface SessionMessage {
@@ -22,6 +39,8 @@ export interface SessionMessage {
   thinkingContent?: string;
   extractedHtml?: string;
   version?: string;
+  s3Key?: string;
   s3VersionId?: string;
+  attachments?: SessionMessageAttachments;
   createdAt: string;
 }

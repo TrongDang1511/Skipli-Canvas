@@ -2,21 +2,24 @@ import { FC, ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider } from './contexts/AuthContext';
+import { CreditProvider } from './contexts/CreditContext';
 import { SessionProvider } from './contexts/SessionContext';
 import { useAuth } from './hooks/useAuth';
 import { AuthPage } from './pages/AuthPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { WorkspacePreviewPage } from './pages/WorkspacePreviewPage';
 import { StandalonePreviewPage } from './pages/StandalonePreviewPage';
 import { LoadingScreen } from './components/ui/LoadingScreen';
 
 const ProtectedRoute: FC<{ children: ReactNode }> = ({ children }) => {
-  const { user, isLoading } = useAuth();
+  const { user, isInitializing } = useAuth();
 
-  if (isLoading) {
+  if (isInitializing) {
     return <LoadingScreen />;
   }
 
-  if (!user) {
+  if (!user || user.hasPassword === false) {
     return <Navigate to="/auth" replace />;
   }
 
@@ -24,13 +27,13 @@ const ProtectedRoute: FC<{ children: ReactNode }> = ({ children }) => {
 };
 
 const PublicOnlyRoute: FC<{ children: ReactNode }> = ({ children }) => {
-  const { user, isLoading } = useAuth();
+  const { user, isInitializing } = useAuth();
 
-  if (isLoading) {
+  if (isInitializing) {
     return <LoadingScreen />;
   }
 
-  if (user) {
+  if (user && user.hasPassword !== false) {
     return <Navigate to="/dashboard" replace />;
   }
 
@@ -41,15 +44,32 @@ export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <SessionProvider>
-          <BrowserRouter>
-            <Routes>
+        <CreditProvider>
+          <SessionProvider>
+            <BrowserRouter>
+              <Routes>
               {/* 1. Auth Page */}
               <Route
                 path="/auth"
                 element={
                   <PublicOnlyRoute>
                     <AuthPage />
+                  </PublicOnlyRoute>
+                }
+              />
+              <Route
+                path="/forgot-password"
+                element={
+                  <PublicOnlyRoute>
+                    <ForgotPasswordPage />
+                  </PublicOnlyRoute>
+                }
+              />
+              <Route
+                path="/reset-password"
+                element={
+                  <PublicOnlyRoute>
+                    <ResetPasswordPage />
                   </PublicOnlyRoute>
                 }
               />
@@ -113,7 +133,8 @@ export default function App() {
             </Routes>
           </BrowserRouter>
         </SessionProvider>
-      </AuthProvider>
-    </ThemeProvider>
-  );
+      </CreditProvider>
+    </AuthProvider>
+  </ThemeProvider>
+);
 }

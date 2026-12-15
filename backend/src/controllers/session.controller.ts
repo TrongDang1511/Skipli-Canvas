@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { sessionService } from '../services/session.service';
-import { CreateSessionDto, UpdateSessionDto, OverwriteCanvasDto, RollbackUserTurnDto, RollbackMilestoneDto } from '../dtos/session.dto';
+import { freeSiteService } from '../services/free-site.service';
+import { SlugConflictError } from '../repositories/published-site.repository';
+import { CreateSessionDto, UpdateSessionDto, OverwriteCanvasDto, RollbackUserTurnDto, RollbackMilestoneDto, PublishFreeSiteDto } from '../dtos/session.dto';
 
 export class SessionController {
   public getSessions = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -179,6 +181,64 @@ export class SessionController {
         data: result,
       });
     } catch (error) {
+      next(error);
+    }
+  };
+
+  public deploySession = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = req.user?.id;
+      const { id } = req.params;
+
+      if (!userId) {
+        res.status(401).json({ success: false, message: 'Unauthorized' });
+        return;
+      }
+
+      const result = await sessionService.deploySessionToBunny(userId, id);
+      res.status(200).json({
+        success: true,
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public publishFreeSite = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = req.user?.id;
+      const { id } = req.params;
+      const { slug } = req.body as PublishFreeSiteDto;
+
+      if (!userId) {
+        res.status(401).json({ success: false, message: 'Unauthorized' });
+        return;
+      }
+
+      const requestOrigin = `${req.protocol}://${req.get('host')}`;
+      const result = await freeSiteService.publishFreeSite({
+        userId,
+        sessionId: id,
+        requestedSlug: slug,
+        requestOrigin,
+      });
+
+      res.status(200).json({
+        success: true,
+        data: result,
+      });
+    } catch (error) {
+      // Trả về HTTP 409 kèm mảng suggestions để Frontend hiện nút bấm gợi ý 1 chạm
+      if (error instanceof SlugConflictError) {
+        res.status(409).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+          suggestions: error.suggestions,
+        });
+        return;
+      }
       next(error);
     }
   };

@@ -1,4 +1,4 @@
-import { FC, useState, useEffect } from 'react';
+import { FC, useState, useEffect, useMemo } from 'react';
 import { ViewMode } from '../../../types/chat.types';
 import { cn } from '../../../utils/cn';
 import { Copy, Check, FileCode, Eye, Code2, Loader2, FileQuestion } from 'lucide-react';
@@ -17,31 +17,48 @@ export const CodeViewer: FC<CodeViewerProps> = ({ code: propCode, presignedUrl, 
   const [hasError, setHasError] = useState<boolean>(false);
 
   useEffect(() => {
+    let isMounted = true;
     if (!propCode && presignedUrl) {
       setIsLoading(true);
       setHasError(false);
       fetch(presignedUrl)
         .then(async (res) => {
           if (!res.ok) {
-            setHasError(true);
+            if (isMounted) setHasError(true);
             return;
           }
           const text = await res.text();
+          if (!isMounted) return;
           if (text.includes('<Error>') && text.includes('<Code>NoSuchKey</Code>')) {
             setHasError(true);
           } else {
             setFetchedCode(text);
           }
         })
-        .catch(() => setHasError(true))
-        .finally(() => setIsLoading(false));
+        .catch(() => {
+          if (isMounted) setHasError(true);
+        })
+        .finally(() => {
+          if (isMounted) setIsLoading(false);
+        });
     }
+    return () => {
+      isMounted = false;
+    };
   }, [propCode, presignedUrl]);
 
   const activeCode = propCode || fetchedCode;
-  const lines = activeCode ? activeCode.split('\n') : [];
+  const lines = useMemo(() => (activeCode ? activeCode.split('\n') : []), [activeCode]);
+
+  const formattedSize = useMemo(() => {
+    if (!activeCode) return '0 B';
+    const bytes = new Blob([activeCode]).size;
+    if (bytes < 1024) return `${bytes} B`;
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }, [activeCode]);
 
   const handleCopy = async () => {
+    if (!activeCode) return;
     try {
       await navigator.clipboard.writeText(activeCode);
       setCopied(true);
@@ -60,7 +77,7 @@ export const CodeViewer: FC<CodeViewerProps> = ({ code: propCode, presignedUrl, 
             <FileCode className="w-4 h-4 text-amber-500 dark:text-[#D4AF37] shrink-0" />
             <span className="font-semibold text-slate-800 dark:text-stone-200 truncate">index.html</span>
             <span className="text-[10px] text-slate-500 dark:text-stone-400 bg-slate-100 dark:bg-[#112240] px-1.5 sm:px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 font-mono whitespace-nowrap shrink-0">
-              {lines.length} lines<span className="hidden md:inline"> ({new Blob([activeCode]).size} bytes)</span>
+              {lines.length} lines<span className="hidden md:inline"> ({formattedSize})</span>
             </span>
           </div>
 
@@ -71,6 +88,7 @@ export const CodeViewer: FC<CodeViewerProps> = ({ code: propCode, presignedUrl, 
             <button
               type="button"
               onClick={() => setViewMode('preview')}
+              title="Preview mode"
               className={cn(
                 'flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer touch-manipulation',
                 viewMode === 'preview'
@@ -79,12 +97,13 @@ export const CodeViewer: FC<CodeViewerProps> = ({ code: propCode, presignedUrl, 
               )}
             >
               <Eye className="w-3 h-3 text-amber-500 dark:text-[#D4AF37]" />
-              <span className="hidden xs:inline">Preview</span>
+              <span className="hidden sm:inline">Preview</span>
             </button>
 
             <button
               type="button"
               onClick={() => setViewMode('code')}
+              title="Code mode"
               className={cn(
                 'flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer touch-manipulation',
                 viewMode === 'code'
@@ -93,13 +112,14 @@ export const CodeViewer: FC<CodeViewerProps> = ({ code: propCode, presignedUrl, 
               )}
             >
               <Code2 className="w-3 h-3 text-amber-500 dark:text-[#D4AF37]" />
-              <span className="hidden xs:inline">Code</span>
+              <span className="hidden sm:inline">Code</span>
             </button>
           </div>
         </div>
 
         <button
           onClick={handleCopy}
+          title="Copy HTML source code"
           className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/20 text-slate-800 dark:text-stone-200 hover:text-navy-900 dark:hover:text-white rounded-lg transition text-xs font-medium border border-slate-200 dark:border-white/10 cursor-pointer active:scale-95 shrink-0 touch-manipulation"
         >
           {copied ? (
@@ -110,8 +130,8 @@ export const CodeViewer: FC<CodeViewerProps> = ({ code: propCode, presignedUrl, 
           ) : (
             <>
               <Copy className="w-3.5 h-3.5 text-amber-500 dark:text-[#D4AF37]" />
-              <span className="hidden xs:inline">Copy Code</span>
-              <span className="xs:hidden">Copy</span>
+              <span className="hidden sm:inline">Copy Code</span>
+              <span className="sm:hidden">Copy</span>
             </>
           )}
         </button>

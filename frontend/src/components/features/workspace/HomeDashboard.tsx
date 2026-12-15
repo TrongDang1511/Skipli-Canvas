@@ -1,4 +1,4 @@
-import { FC, useState, KeyboardEvent, MouseEvent, useRef } from 'react';
+import { FC, useState, useEffect, KeyboardEvent, MouseEvent, useRef } from 'react';
 import {
   Sparkles,
   Send,
@@ -15,6 +15,8 @@ import {
   FolderOpen,
   Clock,
   Layers,
+  History,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { useSession } from '../../../contexts/SessionContext';
 import { useAuth } from '../../../hooks/useAuth';
@@ -24,10 +26,15 @@ import { GroupedStorageList } from '../storage/GroupedStorageList';
 import { StoragePreviewModal, StoragePreviewableItem } from '../storage/StoragePreviewModal';
 import { ThemeToggle } from '../../ui/ThemeToggle';
 import { cn } from '../../../utils/cn';
+import { ProfileSettingsModal } from '../auth/ProfileSettingsModal';
+import { CreditBadge } from '../payment/CreditBadge';
+import { useCredit } from '../../../hooks/useCredit';
+import { ChatAssetsPayload } from '../../../services/chat.service';
+import { RestaurantAssetsModal, RestaurantAssetsValue } from './RestaurantAssetsModal';
 
 interface HomeDashboardProps {
   userName?: string;
-  onStartChat: (prompt: string) => void;
+  onStartChat: (prompt: string, assets?: ChatAssetsPayload) => void;
   onSelectSession: (sessionId: string) => void;
   isStreaming: boolean;
 }
@@ -61,6 +68,7 @@ export const HomeDashboard: FC<HomeDashboardProps> = ({
   isStreaming,
 }) => {
   const { user, logout } = useAuth();
+  const { credits, openOutOfCreditsModal, openHistoryModal } = useCredit();
   const {
     sessions,
     groupedStorageFiles,
@@ -73,15 +81,56 @@ export const HomeDashboard: FC<HomeDashboardProps> = ({
   const [promptInput, setPromptInput] = useState('');
   const [activeTab, setActiveTab] = useState<'projects' | 'storage'>('projects');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [editingTitle, setEditingTitle] = useState<string>('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [selectedPreviewFile, setSelectedPreviewFile] = useState<StoragePreviewableItem | null>(null);
+  const [isContextMenuOpen, setIsContextMenuOpen] = useState(false);
+  const [isAssetsModalOpen, setIsAssetsModalOpen] = useState(false);
+  const [attachedAssets, setAttachedAssets] = useState<RestaurantAssetsValue>({});
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isContextMenuOpen) return;
+    const handleClickOutside = (e: globalThis.MouseEvent) => {
+      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
+        setIsContextMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setIsContextMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isContextMenuOpen]);
 
   const handleCreate = () => {
     if (!promptInput.trim() || isStreaming) return;
-    onStartChat(promptInput.trim());
+    // Chặn khi cạn tiền (< 1.0 credit) -> Mở modal giải thích lịch sự
+    if (credits < 1.0) {
+      openOutOfCreditsModal();
+      return;
+    }
+    const hasAssets = Boolean(attachedAssets.logoS3Key || attachedAssets.menuS3Key);
+    onStartChat(
+      promptInput.trim(),
+      hasAssets
+        ? {
+            logoS3Key: attachedAssets.logoS3Key,
+            logoUrl: attachedAssets.logoUrl,
+            menuS3Key: attachedAssets.menuS3Key,
+            menuUrl: attachedAssets.menuUrl,
+            menuFileName: attachedAssets.menuFileName,
+          }
+        : undefined
+    );
+    setAttachedAssets({});
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -182,19 +231,34 @@ export const HomeDashboard: FC<HomeDashboardProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <CreditBadge />
+          <button
+            type="button"
+            onClick={openHistoryModal}
+            className="flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 text-xs font-semibold text-slate-600 dark:text-stone-300 hover:text-amber-600 dark:hover:text-[#D4AF37] hover:bg-slate-100 dark:hover:bg-slate-800/80 rounded-xl transition border border-slate-200/90 dark:border-slate-800 shadow-2xs cursor-pointer select-none"
+            title="View Credit Transaction History"
+          >
+            <History className="w-3.5 h-3.5 stroke-[1.75]" />
+            <span className="hidden sm:inline">History</span>
+          </button>
           <ThemeToggle />
 
           {user && (
             <div className="flex items-center gap-2 pl-3 border-l border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-amber-500/10 text-amber-800 dark:text-[#D4AF37] border border-amber-500/30 flex items-center justify-center text-xs font-bold">
-                  {user.name?.[0]?.toUpperCase() || user.email?.[0]?.toUpperCase() || 'U'}
+              <button
+                type="button"
+                onClick={() => setIsProfileModalOpen(true)}
+                className="flex items-center gap-2 group cursor-pointer rounded-xl p-1 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition"
+                title="Profile & Security Settings"
+              >
+                <div className="w-8 h-8 rounded-full bg-amber-500/10 text-amber-800 dark:text-[#D4AF37] border border-amber-500/30 flex items-center justify-center text-xs font-bold group-hover:scale-105 transition">
+                  {user.displayName?.[0]?.toUpperCase() || user.name?.[0]?.toUpperCase() || user.email?.[0]?.toUpperCase() || 'U'}
                 </div>
-                <span className="text-xs font-semibold text-slate-700 dark:text-stone-300 hidden sm:inline max-w-[120px] truncate">
-                  {user.name || user.email?.split('@')[0]}
+                <span className="text-xs font-semibold text-slate-700 dark:text-stone-300 hidden sm:inline max-w-[120px] truncate group-hover:text-amber-600 dark:group-hover:text-[#D4AF37] transition">
+                  {user.displayName || user.name || user.email?.split('@')[0]}
                 </span>
-              </div>
+              </button>
               <button
                 type="button"
                 onClick={logout}
@@ -203,6 +267,11 @@ export const HomeDashboard: FC<HomeDashboardProps> = ({
               >
                 <LogOut className="w-4 h-4" />
               </button>
+
+              <ProfileSettingsModal
+                isOpen={isProfileModalOpen}
+                onClose={() => setIsProfileModalOpen(false)}
+              />
             </div>
           )}
         </div>
@@ -238,10 +307,93 @@ export const HomeDashboard: FC<HomeDashboardProps> = ({
             className="w-full resize-none bg-transparent border-0 border-none outline-none focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0 text-base md:text-sm font-medium text-slate-950 dark:text-white placeholder:text-slate-500 dark:placeholder:text-stone-400 leading-relaxed font-sans"
           />
 
+          {(attachedAssets.logoUrl || attachedAssets.menuUrl) && (
+            <div className="flex flex-wrap items-center gap-2 pt-2">
+              {attachedAssets.logoUrl && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  <img
+                    src={attachedAssets.logoUrl}
+                    alt="Logo"
+                    className="w-4 h-4 rounded object-contain bg-white"
+                  />
+                  Logo attached
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttachedAssets((prev) => ({ ...prev, logoS3Key: undefined, logoUrl: undefined }))
+                    }
+                    className="hover:text-red-500 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+              {attachedAssets.menuUrl && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                  <img
+                    src={attachedAssets.menuUrl}
+                    alt="Menu"
+                    className="w-4 h-4 rounded object-cover bg-white shrink-0"
+                  />
+                  Menu: {attachedAssets.menuFileName || 'Photo attached'}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttachedAssets((prev) => ({
+                        ...prev,
+                        menuS3Key: undefined,
+                        menuUrl: undefined,
+                        menuFileName: undefined,
+                      }))
+                    }
+                    className="hover:text-red-500 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-700/60 mt-2">
-            <span className="text-xs font-semibold text-slate-700 dark:text-stone-300 hidden sm:inline-flex items-center gap-1">
-              Press <kbd className="px-1.5 py-0.5 bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white font-bold rounded text-[10px] font-mono border border-slate-300 dark:border-slate-600">Enter</kbd> to generate website
-            </span>
+            <div ref={contextMenuRef} className="relative flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsContextMenuOpen((prev) => !prev)}
+                title="Add Context"
+                className="w-8 h-8 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-stone-200 border border-slate-200 dark:border-slate-700 transition cursor-pointer shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+
+              {isContextMenuOpen && (
+                <div className="absolute bottom-full left-0 mb-2 w-60 rounded-xl bg-white dark:bg-[#0F2138] border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-50">
+                  <div className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Add Context
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsContextMenuOpen(false);
+                      setIsAssetsModalOpen(true);
+                    }}
+                    className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition cursor-pointer"
+                  >
+                    <ImageIcon className="w-4 h-4 text-amber-500 shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold text-slate-800 dark:text-white">Logo & Menu</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Upload logo & menu photo
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              )}
+
+              <span className="text-xs font-semibold text-slate-700 dark:text-stone-300 hidden sm:inline-flex items-center gap-1">
+                Press <kbd className="px-1.5 py-0.5 bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white font-bold rounded text-[10px] font-mono border border-slate-300 dark:border-slate-600">Enter</kbd> to generate website
+              </span>
+            </div>
 
             <button
               onClick={handleCreate}
@@ -393,18 +545,18 @@ export const HomeDashboard: FC<HomeDashboardProps> = ({
                     >
                       {/* Top: Icon + Version Tag + Action Icons */}
                       <div className="flex items-center justify-between gap-2 mb-3">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-9 h-9 rounded-xl bg-amber-500/10 dark:bg-[#1E3E62] border border-amber-500/30 flex items-center justify-center text-amber-700 dark:text-[#D4AF37] group-hover:scale-105 transition-transform">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-xl bg-amber-500/10 dark:bg-[#1E3E62] border border-amber-500/30 flex items-center justify-center text-amber-700 dark:text-[#D4AF37] group-hover:scale-105 transition-transform shrink-0">
                             <Globe className="w-4.5 h-4.5" />
                           </div>
-                          <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-800 dark:text-[#D4AF37] border border-amber-500/30">
+                          <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-800 dark:text-[#D4AF37] border border-amber-500/30 whitespace-nowrap">
                             {versionTag}
                           </span>
                         </div>
 
                         {/* Actions (Rename & Delete) */}
                         <div
-                          className="flex items-center gap-1 opacity-70 group-hover:opacity-100 transition-opacity"
+                          className="flex items-center gap-1 opacity-70 group-hover:opacity-100 transition-opacity shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
@@ -473,13 +625,44 @@ export const HomeDashboard: FC<HomeDashboardProps> = ({
                           </h4>
                         )}
 
+                        {(session.publishedUrl || session.freeSiteUrl) && !isDeleting && (
+                          <div className="mt-2 flex items-center flex-wrap gap-1.5">
+                            {session.publishedUrl && (
+                              <a
+                                href={session.publishedUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                title="Open CDN live website"
+                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/20 transition whitespace-nowrap"
+                              >
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                Live
+                              </a>
+                            )}
+                            {session.freeSiteUrl && (
+                              <a
+                                href={session.freeSiteUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                title="Open free public website"
+                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/30 hover:bg-sky-500/20 transition whitespace-nowrap"
+                              >
+                                <span className="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0" />
+                                Free Live
+                              </a>
+                            )}
+                          </div>
+                        )}
+
                         {isDeleting && (
                           <div
                             className="mt-2 p-2 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/40 flex items-center justify-between"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <span className="text-xs font-bold text-red-600 dark:text-red-400">
-                              Delete this project?
+                              {session.publishedUrl || session.freeSiteUrl ? 'Delete project & live site?' : 'Delete this project?'}
                             </span>
                             <div className="flex items-center gap-1.5">
                               <button
@@ -555,6 +738,14 @@ export const HomeDashboard: FC<HomeDashboardProps> = ({
         onDownload={async (fileId, fileName, versionId) => {
           await storageService.downloadStorageFile(fileId, fileName, versionId);
         }}
+      />
+
+      {/* Modal Đính Kèm Logo & Menu */}
+      <RestaurantAssetsModal
+        isOpen={isAssetsModalOpen}
+        initialValue={attachedAssets}
+        onClose={() => setIsAssetsModalOpen(false)}
+        onApply={setAttachedAssets}
       />
 
       {/* Footer */}
